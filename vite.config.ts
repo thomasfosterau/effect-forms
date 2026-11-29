@@ -1,6 +1,16 @@
 import { recommended } from "@effect/tsgo/oxlint-presets";
 import effect from "@enfect/oxlint";
 import { defineConfig } from "vite-plus";
+import eslintPluginSvelte from "eslint-plugin-svelte";
+
+// eslint-plugin-svelte's `recommended` rules. oxlint lints only the `<script>`
+// blocks, so its template rules never fire.
+const svelteRecommended = Object.assign(
+  {},
+  ...eslintPluginSvelte.configs.recommended.flatMap((c) =>
+    c.name === "svelte:recommended:rules" ? [c.rules] : [],
+  ),
+);
 
 export default defineConfig({
   // Format with fixes, lint without: a type-aware autofix at commit time would
@@ -36,6 +46,7 @@ export default defineConfig({
       "effect/no-unsafe-dictionary-type": "error",
 
       "vite-plus/prefer-vite-plus-imports": "error",
+      ...svelteRecommended,
 
       // @effect/tsgo preset rules the preset leaves at `warn`.
       "effecttsgo/schema-class-missing-brand": "error",
@@ -112,6 +123,10 @@ export default defineConfig({
       {
         name: "vite-plus",
         specifier: "vite-plus/oxlint-plugin",
+      },
+      {
+        name: "svelte",
+        specifier: "eslint-plugin-svelte",
       },
     ],
   },
