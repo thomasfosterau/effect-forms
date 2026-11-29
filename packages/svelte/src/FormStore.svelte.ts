@@ -1558,9 +1558,7 @@ export class FormStore<
     if (this.#mode.validation === "onChange" || Option.isSome(dispatchListeners)) {
       let previous = this.#detachedData();
       stopWatching = Option.some(
-        // oxlint-disable-next-line eslint/no-restricted-globals -- the watcher outlives no component: the action's `destroy` stops it.
         $effect.root(() => {
-          // oxlint-disable-next-line eslint/no-restricted-globals -- data changes come from bindings and from code, not only from input events, so validation follows the state.
           $effect(() => {
             // Establish a deep dependency on the data tree.
             const snapshot = this.#detachedData();
@@ -1576,9 +1574,7 @@ export class FormStore<
       );
     }
 
-    // oxlint-disable-next-line eslint/no-restricted-globals -- as above: stopped by the action's `destroy`.
     const stopFieldWatching = $effect.root(() => {
-      // oxlint-disable-next-line eslint/no-restricted-globals -- as above: field changes come from bindings and from code.
       $effect(() => {
         const snapshot = this.#detachedData();
         const changed = taintedLeafPaths(computeTainted(this.#previousData, snapshot));

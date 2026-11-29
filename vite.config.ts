@@ -1,6 +1,16 @@
 import { recommended } from "@effect/tsgo/oxlint-presets";
 import effect from "@enfect/oxlint";
 import { defineConfig } from "vite-plus";
+import eslintPluginSvelte from "eslint-plugin-svelte";
+
+// eslint-plugin-svelte's `recommended` rules. oxlint lints only the `<script>`
+// blocks, so its template rules never fire.
+const svelteRecommended = Object.assign(
+  {},
+  ...eslintPluginSvelte.configs.recommended.flatMap((c) =>
+    c.name === "svelte:recommended:rules" ? [c.rules] : [],
+  ),
+);
 
 export default defineConfig({
   // Format with fixes, lint without: a type-aware autofix at commit time would
@@ -36,22 +46,7 @@ export default defineConfig({
       "effect/no-unsafe-dictionary-type": "error",
 
       "vite-plus/prefer-vite-plus-imports": "error",
-      "eslint/no-restricted-globals": [
-        "error",
-        {
-          name: "$effect",
-          message:
-            "Derive values with `$derived`, react to input in its event handler, and touch the DOM from an attachment or `onMount`. Where an effect really is the tool, disable this with the reason.",
-        },
-        {
-          name: "$bindable",
-          message:
-            "Take the value as a prop and report changes through a callback prop (`onchange`), or let the caller pass a function binding. Where two-way binding is the API, disable this with the reason.",
-        },
-      ],
-      // eslint-plugin-svelte's script-level rules; its template rules need
-      // svelte-eslint-parser, which oxlint doesn't run.
-      "svelte/prefer-writable-derived": "error",
+      ...svelteRecommended,
 
       // @effect/tsgo preset rules the preset leaves at `warn`.
       "effecttsgo/schema-class-missing-brand": "error",

@@ -28,7 +28,7 @@ Fallow is a guide, not dogma: use it to polish your work. Before deleting "unuse
 ## Coding guidelines
 
 - **Effect.** Use Effect (v4) idioms throughout, and strongly prefer Effect's own modules (`Option`, `Array`, `Match`, `Schema`, `effect/http`, …) over hand-rolled equivalents; convert existing code where practical. Exceptions: Svelte component code, non-Effect APIs adapted at the edge (Svelte and SvelteKit callbacks, `FormData`), and hot paths where measured performance needs plain code. Read the installed `node_modules/effect` (typings and source) rather than guessing an API.
-- **Runes.** The bindings are the `$effect` layer, so a form needs none of its own: the lint restricts `$effect` and `$bindable`, each remaining site in `FormStore.svelte.ts` carries a disable comment with its reason, and eslint-plugin-svelte's script-level rules run as an oxlint JS plugin.
+- **Runes.** The bindings are the `$effect` layer, so a form needs none of its own. The lint runs eslint-plugin-svelte's `recommended` preset as an oxlint JS plugin, which checks only the `<script>` blocks.
 - Import Effect modules by path as namespaces (`import * as Option from "effect/Option"`). Relative imports carry their `.ts` extension.
 - Exports follow Effect's layout: `index.ts` re-exports each PascalCase module as a namespace (`export * as Form from "./Form.ts"`), and each module is also importable from its own subpath (`./Form`), listed in `exports` and the `pack` entries.
 - Absence is `Option`, except on the wire (`FormState`, error trees, posted values). `exactOptionalPropertyTypes` is on: options-bag members are `readonly x?: T`, optional parameters `x?: T`.
