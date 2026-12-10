@@ -34,13 +34,13 @@ Fallow is a guide, not dogma: use it to polish your work. Before deleting "unuse
 - Absence is `Option`, except on the wire (`FormState`, error trees, posted values). `exactOptionalPropertyTypes` is on: options-bag members are `readonly x?: T`, optional parameters `x?: T`.
 - Fix lint findings in code; a rule is relaxed only in `vite.config.ts`, with its reason. A type assertion carries a `// SAFETY:` comment.
 - **Comments.** A short file header only where it adds context. Doc comments on exports where they add to IntelliSense; `@since` and `@example` where docgen needs them. Inline comments only for the non-obvious. No references to issues, PRs or history.
-- **Tests** check logic and edge cases, not what the type system or a lint already checks. Import from `vite-plus/test`; an Effect test uses `@effect/vitest`'s `it.effect` and never calls `Effect.run*`. Tests of rune modules are `*.svelte.test.ts`.
+- **Tests** follow the shared [testing policy](https://github.com/thomasfosterau/create/blob/trunk/docs/testing.md): they check logic and edge cases, not what the type system or a lint already checks. Import from `vite-plus/test`; an Effect test uses `@effect/vitest`'s `it.effect` and never calls `Effect.run*`. Tests of rune modules are `*.svelte.test.ts`.
 
 ## Before pushing
 
 Run `vp run ci`, or each of `vp check`, `vp run check`, `vp run -r test:unit`, `vp run -r build`, `vp run docgen`. Say in the PR body which gates couldn't run.
 
-CI ([ci.yml](../.github/workflows/ci.yml)) runs `vp run ci` on Node `lts` and `latest`, with no secrets. Workflows pin each action to a full commit SHA with its version in a comment (`uses: actions/checkout@<sha> # v7.0.1`); Dependabot updates both. `uvx zizmor --offline .github` audits the workflows.
+CI ([ci.yml](../.github/workflows/ci.yml)) runs `vp run ci` on Node `lts` and `vp run ci:node` (the suites and builds) on `latest`, with no secrets; the dev container builds only when its inputs change. Workflows pin each action to a full commit SHA with its version in a comment (`uses: actions/checkout@<sha> # v7.0.1`); Dependabot updates both. `uvx zizmor --offline .github` audits the workflows.
 
 ## Dependencies
 
