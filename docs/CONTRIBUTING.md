@@ -49,3 +49,5 @@ Dependabot ([dependabot.yml](../.github/dependabot.yml)) opens `@thomasfosterau/
 ## Changesets
 
 Every change to a published package's behaviour, its `.d.ts` (doc comments included, as a `patch`) or its README needs a changeset: `vp exec changeset`. CI-, tooling- and guidance-only changes need none. Never version or publish by hand: the Release workflow opens the `chore: version packages` PR, and merging it publishes with `vp run release` (`vp pm publish -r`, then `changeset git-tag`; there is no publish script). `vp run release:dry-run` shows what it would publish. See [PUBLISHING.md](PUBLISHING.md).
+
+All packages version together: `.changeset/config.json` puts every `@thomasfosterau/*` package in one `fixed` group, so each release gives them all the same version. A package marked `private` is left out until it is made public, then joins at the group's version.
