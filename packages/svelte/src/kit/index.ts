@@ -20,3 +20,4 @@ export * from "./Enhance.ts";
 export * from "./FormAction.ts";
 export * from "./FormStateReaders.ts";
 export * from "./Pointer.ts";
+export * from "./Redact.ts";

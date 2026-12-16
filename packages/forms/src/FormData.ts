@@ -14,6 +14,11 @@
  * `File` values pass through untouched; repeated bare keys collapse into an
  * array. The parser is total and never throws.
  *
+ * Field names are untrusted input, so an entry whose path names
+ * `__proto__`, `constructor` or `prototype`, or an array index above
+ * {@link maxArrayIndex}, is dropped, and the walk only ever descends into
+ * containers the parser built itself.
+ *
  * @module effect-forms/FormData
  */
 
@@ -77,6 +82,25 @@ export function parseFieldPath(name: string): string[] {
 
 const isIndexToken = (token: string): boolean => token === "" || /^\d+$/.test(token);
 
+/**
+ * The largest explicit array index (`a[1000]`) the parser accepts; an entry
+ * with a larger one is dropped, so a posted name can't allocate a huge sparse
+ * array. Appending (`a[]`) is unbounded.
+ */
+export const maxArrayIndex = 1000;
+
+/** Path tokens that would reach an object's prototype chain. */
+const unsafeTokens: ReadonlyArray<string> = ["__proto__", "constructor", "prototype"];
+
+/** Whether a path may be assigned: no prototype-reaching token, no oversized index. */
+const isSafePath = (tokens: ReadonlyArray<string>): boolean =>
+  Arr.every(
+    tokens,
+    (token) =>
+      !Arr.contains(unsafeTokens, token) &&
+      (token === "" || !isIndexToken(token) || Number(token) <= maxArrayIndex),
+  );
+
 /** Create the container a token should live in: array for index/append tokens. */
 const makeContainer = (nextToken: string): Container => (isIndexToken(nextToken) ? [] : {});
 
@@ -89,9 +113,11 @@ const setOnContainer = (container: Container, token: string, value: FormBodyValu
   }
 };
 
-/** The value already at `token` in `container`, if any. */
+/** The value already at `token` in `container`, if any: own entries only, never inherited ones. */
 const getFromContainer = (container: Container, token: string): Option.Option<FormBodyValue> =>
-  Option.fromUndefinedOr(Arr.isArray(container) ? container[Number(token)] : container[token]);
+  Arr.isArray(container)
+    ? Option.fromUndefinedOr(container[Number(token)])
+    : R.get<string, FormBodyValue>(container, token);
 
 /** Assign `value` deep into `root` along `tokens`, creating containers as needed. */
 function assign(
@@ -150,7 +176,7 @@ function entriesOf(source: FormBodySource): Iterable<readonly [string, FormDataE
 export function formDataToObject(source: FormBodySource): FormBodyRecord {
   return Arr.reduce(entriesOf(source), R.empty<string, FormBodyValue>(), (root, [name, value]) => {
     const tokens = parseFieldPath(name);
-    if (Arr.isReadonlyArrayNonEmpty(tokens)) assign(root, tokens, value);
+    if (Arr.isReadonlyArrayNonEmpty(tokens) && isSafePath(tokens)) assign(root, tokens, value);
     return root;
   });
 }

@@ -6,7 +6,7 @@ import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { assert, describe, expect, it, vi } from "vite-plus/test";
-import { CommandFailure, runFormAction } from "../../src/kit/index.ts";
+import { CommandFailure, redactSensitive, runFormAction } from "../../src/kit/index.ts";
 import {
   ApiError,
   conflict409,
@@ -85,7 +85,23 @@ describe("runFormAction", () => {
     expect(result.state.errors.name).toBeDefined();
   });
 
-  it("maps a thrown command into an Error result", async () => {
+  it("maps a thrown command into an Error result that hides its message", async () => {
+    const result = await runFormAction(
+      form,
+      post({ name: "Acme" }),
+      async () => {
+        throw testFailure('relation "organisation" violates constraint "org_name_key"');
+      },
+      (id: string) => `/${id}`,
+    );
+    expect(result).toEqual({
+      _tag: "Error",
+      status: 500,
+      message: "Request could not be completed",
+    });
+  });
+
+  it("exposes a thrown command's message under unrecognised: expose-message", async () => {
     const result = await runFormAction(
       form,
       post({ name: "Acme" }),
@@ -93,6 +109,7 @@ describe("runFormAction", () => {
         throw testFailure("boom");
       },
       (id: string) => `/${id}`,
+      { unrecognised: "expose-message" },
     );
     expect(result).toEqual({ _tag: "Error", status: 500, message: "boom" });
   });
@@ -292,7 +309,11 @@ describe("runFormAction", () => {
       () => Effect.die(testFailure("invariant broken")),
       (id: string) => `/${id}`,
     );
-    expect(result).toEqual({ _tag: "Error", status: 500, message: "invariant broken" });
+    expect(result).toEqual({
+      _tag: "Error",
+      status: 500,
+      message: "Request could not be completed",
+    });
   });
 
   it("rethrows an Effect command's defect as-is under unrecognised: throw", async () => {
@@ -513,5 +534,68 @@ describe("runFormAction with a Form.fromBuilder form", () => {
     expect(command).not.toHaveBeenCalled();
     assert(P.isTagged(result, "Failure"));
     expect(result.state.data).toEqual({ age: "x" });
+  });
+});
+
+describe("redactSensitive", () => {
+  it("blanks password-like fields at any depth and in any case style", () => {
+    const state = State.make({
+      email: "ada@example.com",
+      password: "hunter2",
+      account: { newPassword: "a", password_confirmation: "b", "client-secret": "c" },
+      cards: [{ cvc: "123", label: "work" }],
+      spin: "kept",
+    });
+    expect(redactSensitive(state).data).toEqual({
+      email: "ada@example.com",
+      password: "",
+      account: { newPassword: "", password_confirmation: "", "client-secret": "" },
+      cards: [{ cvc: "", label: "work" }],
+      spin: "kept",
+    });
+  });
+
+  it("drops posted files and keeps class instances whole", () => {
+    class Money {
+      constructor(readonly cents: number) {}
+    }
+    const price = new Money(100);
+    const state = State.make({
+      avatar: new File(["x"], "a.png"),
+      attachments: [new File(["y"], "b.txt"), "kept"],
+      pin: price,
+    });
+    const { data } = redactSensitive(state);
+    expect(data).toEqual({ attachments: ["kept"], pin: price });
+    expect(data.pin).toBe(price);
+  });
+});
+
+describe("runFormAction's default redaction", () => {
+  const SignIn = Schema.Struct({
+    email: Schema.String.check(Schema.isMinLength(3)),
+    password: Schema.String,
+  });
+  const signIn = Form.make(SignIn, { defaults: { email: "", password: "" } });
+
+  it("never echoes a password back on an invalid submission or a routed failure", async () => {
+    const invalid = await runFormAction(
+      signIn,
+      post({ email: "a", password: "hunter2" }),
+      async () => "x",
+      String,
+    );
+    const routed = await runFormAction(
+      signIn,
+      post({ email: "ada@example.com", password: "hunter2" }),
+      async () => {
+        throw conflict409("Taken");
+      },
+      String,
+    );
+    Arr.forEach([invalid, routed], (result) => {
+      assert(P.isTagged(result, "Failure"));
+      expect(result.state.data).toMatchObject({ password: "" });
+    });
   });
 });

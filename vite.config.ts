@@ -94,6 +94,15 @@ export default defineConfig({
           "effect/casting-awareness": "off",
         },
       },
+      // `redactSensitive` walks a form state's generic `data` as the untyped
+      // `FormValue` tree it is and claims `A` back (`// SAFETY:` at the site).
+      {
+        files: ["packages/svelte/src/kit/Redact.ts"],
+        rules: {
+          "typescript/no-unsafe-type-assertion": "off",
+          "effect/casting-awareness": "off",
+        },
+      },
       // Wire shapes and literal values. `FormErrors`, `InputConstraints` and
       // `TaintedFields` are plain-JSON trees whose index signatures must
       // admit `undefined` (an absent key); an `Option` is not JSON.
