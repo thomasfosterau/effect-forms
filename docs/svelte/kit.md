@@ -6,6 +6,7 @@
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | `formAction(form, run, locationFor, options?)`             | A page action: validate, run the command, then `redirect(303)`, `fail(status, { form })` or `fail(500, { message })` |
 | `runFormAction(form, request, run, locationFor, options?)` | The same, as a framework-neutral `Result.FormActionResult`                                                           |
+| `redactSensitive(state)` | The default `redact`: blanks password-like fields and drops posted files |
 | `fieldFromPointer(pointer)`                                | `/data/attributes/<field>…` → `Option<field>`                                                                        |
 | `pathFromPointer(pointer)` | `/data/attributes/<field>/…` → `Option<FormPath>` (the whole attribute path, integers as indices) |
 | `idempotentCreate(create, fetchExisting)`                  | A 409 on the caller's own client id resolves as success                                                              |
@@ -32,7 +33,11 @@ A command is `(input, event) => Promise<O> | Effect<O, E>`. An Effect command mu
 - An `Error` with a numeric `status`, such as a transport's 413: its message goes to the root.
 - A `CommandRejected`: its `cause`, by the rules above.
 
-Anything else, and any defect in an Effect command, is unexpected. By default it becomes `fail(500, { message })`. Pass `unrecognised: "throw"` to hand it to `handleError` instead. `classify` replaces the classifier; compose with `CommandFailure.jsonapiFailure` to extend it. `redact` runs on every state echoed back to the browser. `idempotent: { clientId, fetchExisting }` turns on the client-id retry.
+Anything else, and any defect in an Effect command, is unexpected. By default it is logged (`Effect.logError`) and becomes `fail(500, { message })` with the generic message `Request could not be completed`, so no driver, SQL or upstream error text reaches the browser. Pass `unrecognised: "throw"` to hand it to `handleError` instead, or `unrecognised: "expose-message"` to answer with the cause's own `Error` message, for commands whose errors are known to be safe to show. `classify` replaces the classifier; compose with `CommandFailure.jsonapiFailure` to extend it. `idempotent: { clientId, fetchExisting }` turns on the client-id retry.
+
+### Redaction
+
+`redact` runs on every state echoed back to the browser (an invalid submission and a routed command failure), whose `data` is otherwise the submitted values. It defaults to `redactSensitive`, which blanks every string under a field whose name contains a word such as `password`, `passphrase`, `passcode`, `secret`, `pin`, `otp`, `cvc` or `cvv` (in camelCase, snake_case or kebab-case: `newPassword`, `client_secret`), and drops every posted `File`. A `redact` of your own replaces the default, so compose with it to keep that: `redact: (state) => blankApiKey(redactSensitive(state))`. Pass `redact: (state) => state` only if the form holds no secrets at all.
 
 ### Worked example: a login action
 

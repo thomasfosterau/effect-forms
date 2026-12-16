@@ -38,6 +38,7 @@ import {
   jsonapiFailure,
 } from "./CommandFailure.ts";
 import { pathFromPointer } from "./Pointer.ts";
+import { redactSensitive } from "./Redact.ts";
 
 type FormState<A, Message = unknown> = State.FormState<A, Message>;
 type FormActionResult<A, Message = unknown> = Result.FormActionResult<A, Message>;
@@ -178,19 +179,27 @@ export interface FormActionOptions<A, O, E = never, F = never> {
   readonly classify?: Classify<E | CommandRejected>;
   /**
    * Applied to every form state echoed back to the browser (an invalid
-   * submission, a routed command failure) — e.g. blanking password fields
-   * so a secret never rides a response body.
+   * submission, a routed command failure), so a secret never rides a
+   * response body. Defaults to {@link redactSensitive}, which blanks
+   * password-like fields and drops posted files; a function given here
+   * replaces it, so compose with it to keep that behaviour.
    */
   readonly redact?: (state: FormState<A>) => FormState<A>;
   /**
    * What happens to a command failure the classifier does not recognise:
-   * `"error"` (the default) answers an `Error` result at 500 carrying the
-   * cause's message; `"throw"` rethrows the cause (a rejection's original
-   * reason, not its {@link CommandRejected} wrapper), leaving it to
-   * SvelteKit's `handleError`. A defect in an `Effect` command is never
-   * classified: it is unrecognised.
+   *
+   * - `"error"` (the default) logs the cause and answers an `Error` result at
+   *   500 with a generic message, so no internal detail reaches the browser;
+   * - `"expose-message"` answers the same result carrying the cause's own
+   *   message (an `Error`'s `message`), for commands whose errors are safe to
+   *   show;
+   * - `"throw"` rethrows the cause (a rejection's original reason, not its
+   *   {@link CommandRejected} wrapper), leaving it to SvelteKit's
+   *   `handleError`.
+   *
+   * A defect in an `Effect` command is never classified: it is unrecognised.
    */
-  readonly unrecognised?: "error" | "throw";
+  readonly unrecognised?: "error" | "expose-message" | "throw";
 }
 
 /**
@@ -218,6 +227,32 @@ const routeFailure = <A>(state: FormState<A>, failure: CommandFailure): FormStat
         state,
       )
     : State.withError(state, [], failure.message);
+
+/**
+ * The outcome of a command failure the classifier did not recognise, per
+ * {@link FormActionOptions.unrecognised}.
+ */
+const unrecognisedResult = <A, E>(
+  commandCause: Cause.Cause<E | CommandRejected>,
+  mode: "error" | "expose-message" | "throw",
+): Effect.Effect<FormActionResult<A>, E | CommandRejected> =>
+  Match.value(mode).pipe(
+    Match.when("throw", () => Effect.failCause(commandCause)),
+    Match.when("expose-message", () => {
+      const squashed = Cause.squash(commandCause);
+      const cause = squashed instanceof CommandRejected ? squashed.cause : squashed;
+      return Effect.succeed(
+        Result.errorResult<A, unknown>(P.isError(cause) ? cause.message : DEFAULT_MESSAGE, 500),
+      );
+    }),
+    Match.when("error", () =>
+      Effect.as(
+        Effect.logError("Unrecognised form action command failure", commandCause),
+        Result.errorResult<A, unknown>(DEFAULT_MESSAGE, 500),
+      ),
+    ),
+    Match.exhaustive,
+  );
 
 /**
  * Validate `request` against `form`, then:
@@ -252,7 +287,7 @@ export async function runFormAction<
   locationFor: (output: O, input: S["Type"]) => string,
   options: FormActionOptions<S["Type"] | Blank, O, E, F> = {},
 ): Promise<FormActionResult<S["Type"] | Blank>> {
-  const redact = options.redact ?? ((state: FormState<S["Type"] | Blank>) => state);
+  const redact = options.redact ?? redactSensitive;
   const classify = options.classify ?? jsonapiFailure;
   const program = Effect.flatMap(
     form.validate(request),
@@ -276,14 +311,11 @@ export async function runFormAction<
                 Effect.sync(() =>
                   Result.failure(redact(routeFailure(state, recognised)), recognised.status),
                 ),
-              onNone: () => {
-                if (options.unrecognised === "throw") return Effect.failCause(commandCause);
-                const squashed = Cause.squash(commandCause);
-                const cause = squashed instanceof CommandRejected ? squashed.cause : squashed;
-                return Effect.succeed(
-                  Result.errorResult(P.isError(cause) ? cause.message : DEFAULT_MESSAGE, 500),
-                );
-              },
+              onNone: () =>
+                unrecognisedResult<S["Type"] | Blank, E>(
+                  commandCause,
+                  options.unrecognised ?? "error",
+                ),
             });
           }),
       });

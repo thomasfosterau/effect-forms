@@ -70,7 +70,10 @@ describe("formAction (derived SvelteKit page action)", () => {
       (id: string) => `/${id}`,
     );
     const result = await action(event({ name: "Acme" }));
-    expect(result).toMatchObject({ status: 500, data: { message: "boom" } });
+    expect(result).toMatchObject({
+      status: 500,
+      data: { message: "Request could not be completed" },
+    });
   });
 });
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import * as Arr from "effect/Array";
 import { formDataToObject, parseFieldPath } from "../src/FormData.ts";
 
 describe("parseFieldPath", () => {
@@ -74,5 +75,55 @@ describe("formDataToObject", () => {
         ["b", "2"],
       ]),
     ).toEqual({ a: "1", b: "2" });
+  });
+});
+
+describe("formDataToObject on hostile field names", () => {
+  const prototypePaths = [
+    "__proto__.polluted",
+    "__proto__[polluted]",
+    "constructor.prototype.polluted",
+    "constructor[prototype][polluted]",
+    "a.__proto__.polluted",
+    "a[constructor][prototype][polluted]",
+  ];
+
+  it.each(prototypePaths)("drops %s without touching Object.prototype", (name) => {
+    const out = formDataToObject(
+      new URLSearchParams([
+        [name, "yes"],
+        ["kept", "1"],
+      ]),
+    );
+    expect(out).toEqual({ kept: "1" });
+    expect(Object.prototype).not.toHaveProperty("polluted");
+    expect({}).not.toHaveProperty("polluted");
+  });
+
+  it("never descends into an inherited member", () => {
+    const out = formDataToObject(
+      new URLSearchParams([
+        ["toString.polluted", "yes"],
+        ["hasOwnProperty[polluted]", "yes"],
+      ]),
+    );
+    expect(Object.prototype).not.toHaveProperty(["toString", "polluted"]);
+    expect(Object.prototype).not.toHaveProperty(["hasOwnProperty", "polluted"]);
+    expect(out).toEqual({ toString: { polluted: "yes" }, hasOwnProperty: { polluted: "yes" } });
+  });
+
+  it("treats an inherited name as a fresh bare key, not a repeat", () => {
+    expect(formDataToObject(new URLSearchParams([["valueOf", "x"]]))).toEqual({ valueOf: "x" });
+  });
+
+  it("drops an entry whose array index is out of range", () => {
+    const out = formDataToObject(
+      new URLSearchParams([
+        ["tags[4294967293]", "x"],
+        ["tags[1001]", "x"],
+        ["tags[1000]", "y"],
+      ]),
+    );
+    expect(Arr.isArray(out.tags) && out.tags.length).toBe(1001);
   });
 });
