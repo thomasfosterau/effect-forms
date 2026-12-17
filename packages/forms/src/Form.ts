@@ -106,9 +106,13 @@ export interface Form<
   ): Effect.Effect<ValidatedFormState<S["Type"], Blank, Message>, never, R>;
 }
 
-/** {@link Form.parse}: flatten a posted body, pass a plain record through. */
-const parseInput: Form<Schema.Top>["parse"] = (input) =>
-  input instanceof FormData || input instanceof URLSearchParams ? formDataToObject(input) : input;
+/** {@link Form.parse}: flatten a posted body shaped by `schema`, pass a plain record through. */
+const parseInput =
+  (schema: Schema.Top): Form<Schema.Top>["parse"] =>
+  (input) =>
+    input instanceof FormData || input instanceof URLSearchParams
+      ? formDataToObject(input, schema)
+      : input;
 
 /**
  * The defect {@link Form.validate} dies with when a `Request`'s body can't be
@@ -127,17 +131,18 @@ export class UnreadableBody extends Schema.TaggedError<
 
 /** The submission as a structured object, or `None` for no submission. */
 const toStructured = <Encoded>(
+  schema: Schema.Top,
   input?: FormInput<Encoded>,
 ): Effect.Effect<Option.Option<FormBodyRecord | Encoded>> => {
   if (input === undefined) return Effect.succeedNone;
   if (input instanceof Request) {
     return Effect.tryPromise({
-      try: () => requestToObject(input),
+      try: () => requestToObject(input, schema),
       catch: (cause) => new UnreadableBody({ cause }),
     }).pipe(Effect.asSome, Effect.orDie);
   }
   if (input instanceof FormData || input instanceof URLSearchParams) {
-    return Effect.succeedSome(formDataToObject(input));
+    return Effect.succeedSome(formDataToObject(input, schema));
   }
   return Effect.succeedSome(input);
 };
@@ -197,10 +202,10 @@ function bind<S extends Schema.Top, Message, Blank>(
       ...overrides,
     });
 
-  const parse: Form<S, Message, Blank>["parse"] = parseInput;
+  const parse: Form<S, Message, Blank>["parse"] = parseInput(schema);
 
   const validate: Form<S, Message, Blank>["validate"] = (input) =>
-    toStructured(input).pipe(
+    toStructured(schema, input).pipe(
       Effect.flatMap((submitted) =>
         Option.match(submitted, {
           onNone: () =>
@@ -311,7 +316,7 @@ export function fromBuilder<F extends Schema.Struct.Fields, RefineR, Message = u
   const validate: BuilderForm<F, RefineR, Message, BuilderEncoded<F> | Blanks<F>>["validate"] = (
     input,
   ) =>
-    toStructured(input).pipe(
+    toStructured(schema, input).pipe(
       Effect.flatMap((submitted) =>
         Option.match(submitted, {
           onNone: () =>

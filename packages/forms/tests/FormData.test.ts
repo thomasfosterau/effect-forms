@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Schema from "effect/Schema";
 import { formDataToObject, parseFieldPath } from "../src/FormData.ts";
 
 describe("parseFieldPath", () => {
@@ -68,6 +68,55 @@ describe("formDataToObject", () => {
     ]);
   });
 
+  it("compacts gapped indexes in index order", () => {
+    const out = formDataToObject(
+      new URLSearchParams([
+        ["items[2].name", "c"],
+        ["items[0].name", "a"],
+        ["items[]", "appended"],
+      ]),
+    );
+    expect(out.items).toEqual([{ name: "a" }, { name: "c" }, "appended"]);
+  });
+
+  it("keeps a node mixing indexes and names as an object", () => {
+    const out = formDataToObject(
+      new URLSearchParams([
+        ["a[0]", "x"],
+        ["a.name", "y"],
+      ]),
+    );
+    expect(out).toEqual({ a: { "0": "x", name: "y" } });
+  });
+
+  it("collects a repeated indexed name like a repeated bare one", () => {
+    const out = formDataToObject(
+      new URLSearchParams([
+        ["sel[0]", "x"],
+        ["sel[0]", "y"],
+      ]),
+    );
+    expect(out).toEqual({ sel: [["x", "y"]] });
+  });
+
+  it("keeps numeric keys where the schema expects a record", () => {
+    const schema = Schema.Struct({
+      qty: Schema.Record(Schema.String, Schema.String),
+      lines: Schema.optional(
+        Schema.Array(Schema.Struct({ ids: Schema.Record(Schema.String, Schema.String) })),
+      ),
+    });
+    const out = formDataToObject(
+      new URLSearchParams([
+        ["qty[1042]", "3"],
+        ["qty[7]", "1"],
+        ["lines[3].ids[5]", "x"],
+      ]),
+      schema,
+    );
+    expect(out).toEqual({ qty: { "1042": "3", "7": "1" }, lines: [{ ids: { "5": "x" } }] });
+  });
+
   it("accepts entry iterables directly", () => {
     expect(
       formDataToObject([
@@ -116,7 +165,7 @@ describe("formDataToObject on hostile field names", () => {
     expect(formDataToObject(new URLSearchParams([["valueOf", "x"]]))).toEqual({ valueOf: "x" });
   });
 
-  it("drops an entry whose array index is out of range", () => {
+  it("drops an entry whose array index is out of range, and never builds a sparse array", () => {
     const out = formDataToObject(
       new URLSearchParams([
         ["tags[4294967293]", "x"],
@@ -124,6 +173,6 @@ describe("formDataToObject on hostile field names", () => {
         ["tags[1000]", "y"],
       ]),
     );
-    expect(Arr.isArray(out.tags) && out.tags.length).toBe(1001);
+    expect(out.tags).toEqual(["y"]);
   });
 });

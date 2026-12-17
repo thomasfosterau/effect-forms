@@ -86,10 +86,10 @@ export function trimToClear(value?: string): TriState.TriState<string> {
 }
 
 /**
- * Map a numeric text field onto the update `TriState`. Blank
- * clears on the `nullable` path and carries forward otherwise (the default);
- * a present value parses with `Number` (`NaN` for non-numeric input —
- * validate downstream).
+ * Map a numeric text field onto the update `TriState`. Blank or
+ * whitespace-only clears on the `nullable` path and carries forward otherwise
+ * (the default); a present value parses with `Number` (`NaN` for non-numeric
+ * input — validate downstream).
  *
  * @example
  * ```ts
@@ -104,7 +104,7 @@ export function numberFromField(
   raw?: string,
   { nullable = false }: { readonly nullable?: boolean } = {},
 ): TriState.TriState<number> {
-  const coerced = nullable ? emptyToClear(raw) : emptyToCarryForward(raw);
+  const coerced = nullable ? trimToClear(raw) : trimToCarryForward(raw);
   return P.isTagged(coerced, "Assign") ? TriState.assign(Number(coerced.value)) : coerced;
 }
 

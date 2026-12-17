@@ -1,6 +1,8 @@
+import * as Arr from "effect/Array";
+import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
-import { describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect, it } from "vite-plus/test";
 import { constraintAt, constraintsFromSchema } from "../src/Constraints.ts";
 
 describe("constraintsFromSchema", () => {
@@ -71,14 +73,47 @@ describe("constraintsFromSchema", () => {
     });
   });
 
-  it("derives pattern from isPattern", () => {
+  it("derives pattern from an anchored isPattern, stripping the anchors HTML adds", () => {
     const schema = Schema.Struct({
-      slug: Schema.String.check(Schema.isPattern(/^[a-z-]+$/)),
+      slug: Schema.String.check(Schema.isPattern(/^[a-z]+(?:-[a-z]+)*$/)),
+      either: Schema.String.check(Schema.isPattern(/^a+$|^b+$/)),
     });
     expect(constraintsFromSchema(schema)).toEqual({
-      slug: { required: true, pattern: "^[a-z-]+$" },
+      slug: { required: true, pattern: "[a-z]+(?:-[a-z]+)*" },
+      either: { required: true, pattern: "^a+$|^b+$" },
     });
   });
+
+  it.each([
+    ["an unanchored pattern, which HTML would anchor", /\d/],
+    ["a pattern anchored at one end", /^\d+/],
+    ["a pattern whose trailing $ is escaped", /^a\$/],
+    ["an alternation anchored only at the outer ends", /^a|b$/],
+    ["a flag HTML drops", /^[a-z]+$/i],
+    ["a source invalid under the v flag", /^[a-z-]+$/],
+  ])("omits pattern for %s", (_, regExp) => {
+    const schema = Schema.Struct({ value: Schema.String.check(Schema.isPattern(regExp)) });
+    expect(constraintsFromSchema(schema)).toEqual({ value: { required: true } });
+  });
+
+  it.each([
+    [/^[a-z]+(?:-[a-z]+)*$/, ["a", "ab-cd"]],
+    [/^a+$|^b+$/, ["aa", "b"]],
+    [/^\d{3}$/u, ["123"]],
+  ] as const)(
+    "emits a pattern the browser accepts every schema-valid value of: %s",
+    (regExp, accepted) => {
+      const { value } = constraintsFromSchema(
+        Schema.Struct({ value: Schema.String.check(Schema.isPattern(regExp)) }),
+      );
+      const pattern = value !== undefined && "pattern" in value ? value.pattern : undefined;
+      assert(P.isString(pattern));
+      const html = new RegExp(`^(?:${pattern})$`, "v");
+      expect(Arr.map(accepted, (input) => html.test(input))).toEqual(
+        Arr.map(accepted, (input) => regExp.test(input)),
+      );
+    },
+  );
 
   it("derives min / max from the number order checks", () => {
     const schema = Schema.Struct({
@@ -90,9 +125,37 @@ describe("constraintsFromSchema", () => {
       between: Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: 5 })),
     });
     expect(constraintsFromSchema(schema)).toEqual({
-      exclusive: { required: true, min: 0, max: 10 },
+      exclusive: { required: true },
       inclusive: { required: true, min: 0, max: 10 },
       between: { required: true, min: 1, max: 5 },
+    });
+  });
+
+  it("tightens an exclusive bound to the next integer on an integer field", () => {
+    const schema = Schema.Struct({
+      positive: Schema.Int.check(Schema.isGreaterThan(0), Schema.isLessThan(10)),
+      fractional: Schema.Int.check(Schema.isGreaterThan(0.5)),
+      both: Schema.Int.check(Schema.isGreaterThan(3), Schema.isGreaterThanOrEqualTo(2)),
+    });
+    expect(constraintsFromSchema(schema)).toEqual({
+      positive: { required: true, min: 1, max: 9, step: 1 },
+      fractional: { required: true, step: 1 },
+      both: { required: true, min: 4, step: 1 },
+    });
+  });
+
+  it("emits step only when min is on it, since min is HTML's step base", () => {
+    const schema = Schema.Struct({
+      offBase: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(1), Schema.isMultipleOf(5)),
+      onBase: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(10), Schema.isMultipleOf(5)),
+      intOffBase: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1), Schema.isMultipleOf(5)),
+      fractionalMin: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0.5)),
+    });
+    expect(constraintsFromSchema(schema)).toEqual({
+      offBase: { required: true, min: 1 },
+      onBase: { required: true, min: 10, step: 5 },
+      intOffBase: { required: true, min: 1, step: 1 },
+      fractionalMin: { required: true, min: 0.5 },
     });
   });
 

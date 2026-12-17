@@ -49,6 +49,12 @@ describe("numberFromField", () => {
     expect(numberFromField(undefined, { nullable: true })).toEqual(TriState.carryForward);
     expect(numberFromField("3.5", { nullable: true })).toEqual(TriState.assign(3.5));
   });
+
+  it("treats a whitespace-only field as blank, not 0", () => {
+    expect(numberFromField(" \t")).toEqual(TriState.carryForward);
+    expect(numberFromField("  ", { nullable: true })).toEqual(TriState.clear);
+    expect(numberFromField(" 4 ")).toEqual(TriState.assign(4));
+  });
 });
 
 describe("booleanFromCheckbox", () => {
