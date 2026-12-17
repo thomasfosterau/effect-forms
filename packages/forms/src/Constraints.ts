@@ -8,6 +8,7 @@
  */
 
 import * as Arr from "effect/Array";
+import * as Num from "effect/Number";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
@@ -71,8 +72,80 @@ function flattenChecks(
   );
 }
 
-/** A same-shape, mutable patch of {@link InputConstraint} fields. */
-type ConstraintPatch = { -readonly [K in keyof InputConstraint]?: InputConstraint[K] };
+/**
+ * What one check contributes, before {@link constraintFromChecks} settles it
+ * into native attributes: inclusive and exclusive bounds, a divisor and a
+ * pattern are kept apart, since HTML can't express every combination of them.
+ */
+interface ConstraintPatch {
+  readonly minlength?: number;
+  readonly maxlength?: number;
+  readonly pattern?: string;
+  readonly minimum?: number;
+  readonly maximum?: number;
+  readonly exclusiveMinimum?: number;
+  readonly exclusiveMaximum?: number;
+  readonly divisor?: number;
+}
+
+/** Whether `source` ends in an unescaped `$`. */
+const endsWithAnchor = (source: string): boolean => {
+  if (!source.endsWith("$")) return false;
+  const backslashes = source.length - 1 - source.slice(0, -1).replace(/\\+$/, "").length;
+  return backslashes % 2 === 0;
+};
+
+/**
+ * Split a RegExp source at its top-level `|`s (outside groups, classes and
+ * escapes). A miscount on an exotic source is caught by the `v` compile in
+ * {@link htmlPattern}, which such a source fails.
+ */
+function topLevelAlternatives(source: string): Array<string> {
+  const scanned = Arr.reduce(
+    Arr.fromIterable(source),
+    { done: Arr.empty<string>(), current: "", escaped: false, classes: 0, groups: 0 },
+    (state, char) => {
+      const next = { ...state, current: state.current + char, escaped: false };
+      if (state.escaped) return next;
+      if (char === "\\") return { ...next, escaped: true };
+      if (char === "[") return { ...next, classes: state.classes + 1 };
+      if (char === "]") return { ...next, classes: Math.max(0, state.classes - 1) };
+      if (state.classes > 0) return next;
+      if (char === "(") return { ...next, groups: state.groups + 1 };
+      if (char === ")") return { ...next, groups: state.groups - 1 };
+      return char === "|" && state.groups === 0
+        ? { ...next, done: [...state.done, state.current], current: "" }
+        : next;
+    },
+  );
+  return [...scanned.done, scanned.current];
+}
+
+/** Compile `pattern` the way HTML compiles a `pattern` attribute. */
+const compilesAsHtmlPattern = Option.liftThrowable(
+  (pattern: string) => new RegExp(`^(?:${pattern})$`, "v"),
+);
+
+/**
+ * The HTML `pattern` attribute equivalent to `Schema.isPattern(new
+ * RegExp(source, flags))`, if there is one. HTML anchors the attribute
+ * (`^(?:…)$`) and compiles it with the `v` flag, so only a source anchored at
+ * both ends of every top-level alternative, with no flag that changes what it
+ * matches (`i`, `m`, `s`, `y`), and valid under `v`, carries over; anything
+ * else is left to schema validation rather than risk the browser rejecting a
+ * value the schema accepts.
+ */
+function htmlPattern(source: string, flags: string): Option.Option<string> {
+  if (!/^[dguv]*$/.test(flags)) return Option.none();
+  const alternatives = topLevelAlternatives(source);
+  const anchored = Arr.every(
+    alternatives,
+    (alternative) => alternative.startsWith("^") && endsWithAnchor(alternative),
+  );
+  if (!anchored) return Option.none();
+  const pattern = alternatives.length === 1 ? source.slice(1, -1) : source;
+  return Option.as(compilesAsHtmlPattern(pattern), pattern);
+}
 
 /**
  * A patch from one check's `representation.payload`, decoded through
@@ -91,8 +164,8 @@ const patchFrom =
  * `isMinLength` writes `{ id: "effect/schema/isMinLength", payload: {
  * minLength } }`). An id with no entry here (an unannotated custom filter, or
  * a built-in check with no HTML equivalent) derives nothing. `isInt` isn't a
- * plain patch: it only sets `step` as a fallback when nothing more specific
- * already did, so it's handled separately in {@link constraintFromChecks}.
+ * patch: it makes `step` fall back to `1` and lets an exclusive bound tighten
+ * to an inclusive one, so it's handled in {@link constraintFromChecks}.
  */
 const payloadPatches: R.ReadonlyRecord<
   string,
@@ -108,31 +181,36 @@ const payloadPatches: R.ReadonlyRecord<
     Schema.Struct({ minimum: Schema.Finite, maximum: Schema.Finite }),
     (p) => ({ minlength: p.minimum, maxlength: p.maximum }),
   ),
-  "effect/schema/isPattern": patchFrom(Schema.Struct({ source: Schema.String }), (p) => ({
-    pattern: p.source,
-  })),
+  "effect/schema/isPattern": patchFrom(
+    Schema.Struct({ source: Schema.String, flags: Schema.optionalKey(Schema.String) }),
+    (p) =>
+      Option.match(htmlPattern(p.source, p.flags ?? ""), {
+        onNone: () => ({}),
+        onSome: (pattern) => ({ pattern }),
+      }),
+  ),
   "effect/schema/isGreaterThan": patchFrom(
     Schema.Struct({ exclusiveMinimum: Schema.Finite }),
-    (p) => ({ min: p.exclusiveMinimum }),
+    (p) => ({ exclusiveMinimum: p.exclusiveMinimum }),
   ),
   "effect/schema/isGreaterThanOrEqualTo": patchFrom(
     Schema.Struct({ minimum: Schema.Finite }),
-    (p) => ({ min: p.minimum }),
+    (p) => ({ minimum: p.minimum }),
   ),
   "effect/schema/isLessThan": patchFrom(
     Schema.Struct({ exclusiveMaximum: Schema.Finite }),
-    (p) => ({ max: p.exclusiveMaximum }),
+    (p) => ({ exclusiveMaximum: p.exclusiveMaximum }),
   ),
   "effect/schema/isLessThanOrEqualTo": patchFrom(
     Schema.Struct({ maximum: Schema.Finite }),
-    (p) => ({ max: p.maximum }),
+    (p) => ({ maximum: p.maximum }),
   ),
   "effect/schema/isBetween": patchFrom(
     Schema.Struct({ minimum: Schema.Finite, maximum: Schema.Finite }),
-    (p) => ({ min: p.minimum, max: p.maximum }),
+    (p) => ({ minimum: p.minimum, maximum: p.maximum }),
   ),
   "effect/schema/isMultipleOf": patchFrom(Schema.Struct({ divisor: Schema.Finite }), (p) => ({
-    step: p.divisor,
+    divisor: p.divisor,
   })),
 };
 
@@ -150,13 +228,100 @@ const applyPayloadPatch = (
 const isIntCheck = (representation: SchemaRepresentation.RepresentationAnnotation): boolean =>
   representation.id === "effect/schema/isInt";
 
+/** The checks' contributions so far; see {@link ConstraintPatch}. */
+interface Settled {
+  readonly minlength: Option.Option<number>;
+  readonly maxlength: Option.Option<number>;
+  readonly pattern: Option.Option<string>;
+  readonly minimum: Option.Option<number>;
+  readonly maximum: Option.Option<number>;
+  readonly exclusiveMinimum: Option.Option<number>;
+  readonly exclusiveMaximum: Option.Option<number>;
+  readonly divisor: Option.Option<number>;
+}
+
+/** Combine two optional bounds, keeping the tighter one. */
+const tighter =
+  (pick: (a: number, b: number) => number) =>
+  (a: Option.Option<number>, b: Option.Option<number>): Option.Option<number> =>
+    Option.zipWith(a, b, pick).pipe(
+      Option.orElse(() => a),
+      Option.orElse(() => b),
+    );
+const tighterMin = tighter(Math.max);
+const tighterMax = tighter(Math.min);
+
+/** Fold one check's patch in: every check applies, so bounds keep the tighter value. */
+const settle = (settled: Settled, patch: ConstraintPatch): Settled => ({
+  minlength: tighterMin(settled.minlength, Option.fromUndefinedOr(patch.minlength)),
+  maxlength: tighterMax(settled.maxlength, Option.fromUndefinedOr(patch.maxlength)),
+  pattern: Option.orElse(Option.fromUndefinedOr(patch.pattern), () => settled.pattern),
+  minimum: tighterMin(settled.minimum, Option.fromUndefinedOr(patch.minimum)),
+  maximum: tighterMax(settled.maximum, Option.fromUndefinedOr(patch.maximum)),
+  exclusiveMinimum: tighterMin(
+    settled.exclusiveMinimum,
+    Option.fromUndefinedOr(patch.exclusiveMinimum),
+  ),
+  exclusiveMaximum: tighterMax(
+    settled.exclusiveMaximum,
+    Option.fromUndefinedOr(patch.exclusiveMaximum),
+  ),
+  divisor: Option.orElse(Option.fromUndefinedOr(patch.divisor), () => settled.divisor),
+});
+
+const unsettled: Settled = {
+  minlength: Option.none(),
+  maxlength: Option.none(),
+  pattern: Option.none(),
+  minimum: Option.none(),
+  maximum: Option.none(),
+  exclusiveMinimum: Option.none(),
+  exclusiveMaximum: Option.none(),
+  divisor: Option.none(),
+};
+
+/**
+ * The inclusive bound HTML can carry for an exclusive one: on an integer
+ * field, the next integer inward; otherwise none, since `min` / `max` are
+ * inclusive and would accept the bound the schema rejects.
+ */
+const inclusiveFrom = (
+  exclusive: Option.Option<number>,
+  integer: boolean,
+  inward: 1 | -1,
+): Option.Option<number> =>
+  integer
+    ? Option.map(Option.filter(exclusive, Number.isInteger), (n) => n + inward)
+    : Option.none();
+
+/**
+ * The `step` to emit: the divisor, else `1` on an integer field, whichever
+ * agrees with HTML's step base (`min` when present, so a step is emitted only
+ * when `min` is itself a multiple of it).
+ */
+const stepFor = (
+  divisor: Option.Option<number>,
+  integer: boolean,
+  min: Option.Option<number>,
+): Option.Option<number> =>
+  Arr.findFirst(Arr.getSomes([divisor, integer ? Option.some(1) : Option.none()]), (step) =>
+    Option.match(min, { onNone: () => true, onSome: (m) => Num.remainder(m, step) === 0 }),
+  );
+
+/** `{ [key]: value }` when `value` is present, else `{}`, for spreading into a leaf. */
+const present = <A>(value: Option.Option<A>, field: (a: A) => InputConstraint): InputConstraint =>
+  Option.match(value, { onNone: () => ({}), onSome: field });
+
 /**
  * Derive an {@link InputConstraint}'s refinement attributes from the checks
  * attached to `outer` (the property's own type, e.g. the union wrapping an
- * optional field) and `inner` (the unwrapped leaf) — `inner`'s checks win on
- * conflict since they're the more specific, unwrapped node. A check whose
- * `representation` annotation has no recognised id (an unannotated custom
- * filter) is skipped: there is no attribute to derive from it.
+ * optional field) and `inner` (the unwrapped leaf). Every check applies, so
+ * bounds keep the tighter value. A check whose `representation` annotation
+ * has no recognised id (an unannotated custom filter) is skipped: there is no
+ * attribute to derive from it. Where HTML can't express a check exactly (an
+ * exclusive bound on a non-integer field, a divisor out of step with `min`)
+ * the attribute is omitted, so the browser never rejects a value the schema
+ * accepts.
  */
 function constraintFromChecks(outer: SchemaAST.AST, inner: SchemaAST.AST): InputConstraint {
   const filters =
@@ -168,16 +333,23 @@ function constraintFromChecks(outer: SchemaAST.AST, inner: SchemaAST.AST): Input
     return representation === undefined ? [] : [representation];
   });
 
-  const empty: ConstraintPatch = {};
-  const patched = Arr.reduce(representations, empty, (out, representation) =>
-    isIntCheck(representation)
-      ? out
-      : { ...out, ...Option.getOrUndefined(applyPayloadPatch(representation)) },
+  const settled = Arr.reduce(representations, unsettled, (out, representation) =>
+    Option.match(applyPayloadPatch(representation), {
+      onNone: () => out,
+      onSome: (patch) => settle(out, patch),
+    }),
   );
-
-  return Arr.some(representations, isIntCheck) && patched.step === undefined
-    ? { ...patched, step: 1 }
-    : patched;
+  const integer = Arr.some(representations, isIntCheck);
+  const min = tighterMin(settled.minimum, inclusiveFrom(settled.exclusiveMinimum, integer, 1));
+  const max = tighterMax(settled.maximum, inclusiveFrom(settled.exclusiveMaximum, integer, -1));
+  return {
+    ...present(min, (value) => ({ min: value })),
+    ...present(max, (value) => ({ max: value })),
+    ...present(settled.minlength, (minlength) => ({ minlength })),
+    ...present(settled.maxlength, (maxlength) => ({ maxlength })),
+    ...present(settled.pattern, (pattern) => ({ pattern })),
+    ...present(stepFor(settled.divisor, integer, min), (step) => ({ step })),
+  };
 }
 
 /**

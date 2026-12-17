@@ -77,6 +77,30 @@ describe("Form.make → validate", () => {
     }),
   );
 
+  it.effect(
+    "shapes the body by the schema: numeric record keys stay keys, gapped rows compact",
+    () =>
+      Effect.gen(function* () {
+        const order = make(
+          Schema.Struct({
+            qty: Schema.Record(Schema.String, Schema.FiniteFromString),
+            notes: Schema.Array(Schema.String),
+          }),
+          { defaults: { qty: {}, notes: [] } },
+        );
+        const body = new URLSearchParams([
+          ["qty[1042]", "3"],
+          ["qty[7]", "1"],
+          ["notes[0]", "a"],
+          ["notes[2]", "c"],
+        ]);
+        const state = yield* order.validate(body);
+        expect(state.isValid).toBe(true);
+        expect(state.data).toEqual({ qty: { "1042": 3, "7": 1 }, notes: ["a", "c"] });
+        expect(order.parse(body)).toEqual({ qty: { "1042": "3", "7": "1" }, notes: ["a", "c"] });
+      }),
+  );
+
   it.effect("validates a Request body", () =>
     Effect.gen(function* () {
       const body = new URLSearchParams({ name: "Cy", age: "5" });
