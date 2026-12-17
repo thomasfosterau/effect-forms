@@ -1,5 +1,12 @@
 # @thomasfosterau/effect-forms-svelte
 
+## 0.7.0
+
+### Patch Changes
+
+- Updated dependencies [b221891]
+  - @thomasfosterau/effect-forms@0.7.0
+
 ## 0.6.0
 
 ### Minor Changes
