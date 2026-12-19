@@ -1,19 +1,21 @@
 /**
- * Structured parsing of an HTML form body into a plain object the schema can
- * decode.
+ * Structured encoding and parsing of an HTML form body.
  *
  * Browsers flatten structured data into `name=value` pairs using bracket /
  * dot path notation (`author.name`, `author[name]`, `tags[0]`, `tags[]`).
- * {@link formDataToObject} reverses that into a nested object / array tree —
- * the framework-neutral step that turns a form body into structured data, before handing it
- * to a validator. Coercion (strings → numbers / booleans / dates) is then the
- * schema's job: decode the result with a schema built from coercing leaves
+ * {@link encode} / {@link toEntries} flatten a form value into that notation
+ * and {@link formDataToObject} builds a nested object / array tree from it.
+ * Coercion (strings → numbers / booleans / dates) is the schema's job: decode
+ * the parsed result with a schema built from coercing leaves
  * (`Schema.FiniteFromString`, `Schema.BooleanFromString`, the {@link
  * module:effect-forms/Coerce} helpers, …).
  *
- * `File` values pass through untouched; a repeated name collapses into an
- * array. All-index nodes become compacted arrays unless the schema expects a
- * record there. The parser is total and never throws.
+ * Literal record keys use quoted brackets when dot / bracket notation would
+ * be ambiguous (`settings["v1.2"]`). The encoder also quotes an array's parent
+ * key (`["rows"][0]`), which tells the parser to preserve that array's explicit
+ * indices. Unquoted HTML names keep the compacting behaviour. `File` values
+ * pass through untouched; a repeated name collapses into an array. The parser
+ * is total and never throws.
  *
  * Field names are untrusted input, so an entry whose path names
  * `__proto__`, `constructor` or `prototype` is dropped, as is an array index
@@ -24,63 +26,142 @@
  */
 
 import * as Arr from "effect/Array";
+import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
+import * as P from "effect/Predicate";
 import * as R from "effect/Record";
-import type * as Schema from "effect/Schema";
+import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
+import type * as Path from "./Path.ts";
+
+/** A flattened form-body name and value. */
+export type FormBodyEntry = readonly [string, FormDataEntryValue | Blob];
 
 /** Anything that can be parsed into a structured form object. */
-export type FormBodySource =
-  | FormData
-  | URLSearchParams
-  | Iterable<readonly [string, FormDataEntryValue | string]>;
+export type FormBodySource = FormData | URLSearchParams | Iterable<FormBodyEntry>;
 
 /** A value in a parsed form body: a posted entry, or a container the path notation built. */
-export type FormBodyValue = FormDataEntryValue | FormBodyRecord | Array<FormBodyValue>;
+export type FormBodyValue = FormDataEntryValue | Blob | FormBodyRecord | Array<FormBodyValue>;
 
 /** An object node of a parsed form body, keyed by path token — what {@link formDataToObject} returns. */
 export interface FormBodyRecord {
   [token: string]: FormBodyValue;
 }
 
-/** A pending path token, dropped when empty. */
-const nonEmpty = (buffer: string): ReadonlyArray<string> => (buffer === "" ? [] : [buffer]);
+/** A path token and whether quoted brackets made it a literal record key. */
+interface FieldToken {
+  readonly value: string;
+  readonly quoted: boolean;
+}
+
+/** Pending unquoted path tokens, dropped when empty. */
+const nonEmptyTokens = (buffer: string): Array<FieldToken> =>
+  buffer === "" ? [] : [{ value: buffer, quoted: false }];
+
+/** Encode and decode the JSON strings used by quoted bracket keys. */
+const encodeJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.String));
+const decodeJsonString = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String));
+
+/** Read a JSON-string bracket key and the index of its closing bracket. */
+function readQuotedKey(
+  name: string,
+  start: number,
+): Option.Option<{ readonly value: string; readonly end: number }> {
+  if (name[start + 1] !== '"') return Option.none();
+  const scanned = Arr.reduce(
+    Arr.fromIterable(name.slice(start + 2)),
+    { escaped: false, done: false, end: -1 },
+    (state, char, offset) => {
+      if (state.done) return state;
+      const index = start + 2 + offset;
+      if (state.escaped) return { ...state, escaped: false };
+      if (char === "\\") return { ...state, escaped: true };
+      if (char !== '"') return state;
+      return name[index + 1] === "]"
+        ? { ...state, done: true, end: index + 1 }
+        : { ...state, done: true };
+    },
+  );
+  return scanned.end < 0
+    ? Option.none()
+    : Option.map(decodeJsonString(name.slice(start + 1, scanned.end)), (value) => ({
+        value,
+        end: scanned.end,
+      }));
+}
+
+/** Split a field name without discarding literal-key metadata. */
+function fieldTokens(name: string): Array<FieldToken> {
+  const scanned = Arr.reduce(
+    Arr.fromIterable(name),
+    { tokens: Arr.empty<FieldToken>(), buffer: "", inBracket: false, resumeAt: 0 },
+    (state, char, index) => {
+      if (index < state.resumeAt) return state;
+      if (char === "[") {
+        const quoted = readQuotedKey(name, index);
+        if (Option.isSome(quoted)) {
+          return {
+            tokens: [
+              ...state.tokens,
+              ...nonEmptyTokens(state.buffer),
+              { value: quoted.value.value, quoted: true },
+            ],
+            buffer: "",
+            inBracket: false,
+            resumeAt: quoted.value.end + 1,
+          };
+        }
+        return {
+          ...state,
+          tokens: [...state.tokens, ...nonEmptyTokens(state.buffer)],
+          buffer: "",
+          inBracket: true,
+        };
+      }
+      if (char === "]") {
+        return {
+          ...state,
+          tokens: [...state.tokens, { value: state.buffer, quoted: false }],
+          buffer: "",
+          inBracket: false,
+        };
+      }
+      if (char === "." && !state.inBracket) {
+        return {
+          ...state,
+          tokens: [...state.tokens, ...nonEmptyTokens(state.buffer)],
+          buffer: "",
+        };
+      }
+      return { ...state, buffer: state.buffer + char };
+    },
+  );
+  const tokens = [...scanned.tokens, ...nonEmptyTokens(scanned.buffer)];
+  return tokens.length > 1 && tokens[0].value === "" && !tokens[0].quoted
+    ? tokens.slice(1)
+    : tokens;
+}
 
 /**
  * Split a flat field name into its path tokens. Supports dot notation
- * (`a.b`), bracket notation (`a[b]`, `a[0]`), and the trailing append form
- * (`a[]`, represented by an empty-string token). `"a[b][0]"` → `["a","b","0"]`;
- * `"a.b[]"` → `["a","b",""]`.
+ * (`a.b`), bracket notation (`a[b]`, `a[0]`), quoted literal keys
+ * (`a["b.c"]`), and the trailing append form (`a[]`, represented by an
+ * empty-string token). `"a[b][0]"` → `["a","b","0"]`; `"a.b[]"` →
+ * `["a","b",""]`.
  */
 export function parseFieldPath(name: string): string[] {
-  const scanned = Arr.reduce(
-    Arr.fromIterable(name),
-    { tokens: Arr.empty<string>(), buffer: "", inBracket: false },
-    ({ tokens, buffer, inBracket }, char) => {
-      if (char === "[") {
-        return { tokens: [...tokens, ...nonEmpty(buffer)], buffer: "", inBracket: true };
-      }
-      if (char === "]") return { tokens: [...tokens, buffer], buffer: "", inBracket: false };
-      if (char === "." && !inBracket) {
-        return { tokens: [...tokens, ...nonEmpty(buffer)], buffer: "", inBracket };
-      }
-      return { tokens, buffer: buffer + char, inBracket };
-    },
-  );
-  const tokens = [...scanned.tokens, ...nonEmpty(scanned.buffer)];
-  // A leading empty token can appear for names like `[0]`; drop it.
-  return tokens.length > 1 && tokens[0] === "" ? tokens.slice(1) : tokens;
+  return Arr.map(fieldTokens(name), (token) => token.value);
 }
 
 const isIndexToken = (token: string): boolean => /^\d+$/.test(token);
 
 /**
  * The largest explicit array index (`a[1000]`) the parser accepts; a larger
- * one is dropped where the parser builds an array. Arrays are compacted, so
- * an index only orders items and never allocates a sparse array. Appending
- * (`a[]`) is unbounded, and under a record schema an all-digit token is a key,
- * not an index, so it isn't capped.
+ * one is dropped where the parser builds an array. Ordinary HTML arrays are
+ * compacted, while encoder-produced arrays preserve gaps up to this bound.
+ * Appending (`a[]`) is unbounded, and under a record schema an all-digit token
+ * is a key, not an index, so it isn't capped.
  */
 export const maxArrayIndex = 1000;
 
@@ -88,12 +169,12 @@ export const maxArrayIndex = 1000;
 const unsafeTokens: ReadonlyArray<string> = ["__proto__", "constructor", "prototype"];
 
 /** Whether a path may be assigned: no prototype-reaching token. */
-const isSafePath = (tokens: ReadonlyArray<string>): boolean =>
-  !Arr.some(tokens, (token) => Arr.contains(unsafeTokens, token));
+const isSafePath = (tokens: ReadonlyArray<FieldToken>): boolean =>
+  !Arr.some(tokens, (token) => Arr.contains(unsafeTokens, token.value));
 
 /** A posted value, or the values of a name posted more than once. */
 class Leaf {
-  constructor(readonly values: Array<FormDataEntryValue>) {}
+  constructor(readonly values: Array<FormDataEntryValue | Blob>) {}
 }
 
 /**
@@ -104,6 +185,8 @@ class Leaf {
 class Branch {
   readonly keyed: Record<string, Slot> = R.empty();
   readonly appended: Array<Slot> = [];
+  quotedKeys = HashSet.empty<string>();
+  preserveGaps = false;
 }
 
 type Slot = Leaf | Branch;
@@ -116,25 +199,35 @@ type Slot = Leaf | Branch;
  */
 function assign(
   root: Branch,
-  tokens: Arr.NonEmptyReadonlyArray<string>,
-  value: FormDataEntryValue,
+  tokens: Arr.NonEmptyReadonlyArray<FieldToken>,
+  value: FormDataEntryValue | Blob,
 ): void {
   const last = Arr.lastNonEmpty(tokens);
   const node = Arr.reduce(Arr.initNonEmpty(tokens), root, (parent, token): Branch => {
-    const existing = token === "" ? Option.none() : R.get(parent.keyed, token);
-    if (Option.isSome(existing) && existing.value instanceof Branch) return existing.value;
+    const appending = token.value === "" && !token.quoted;
+    const existing = appending ? Option.none() : R.get(parent.keyed, token.value);
+    if (Option.isSome(existing) && existing.value instanceof Branch) {
+      if (parent.preserveGaps || token.quoted) existing.value.preserveGaps = true;
+      if (token.quoted) parent.quotedKeys = HashSet.add(parent.quotedKeys, token.value);
+      return existing.value;
+    }
     const created = new Branch();
-    if (token === "") parent.appended.push(created);
-    else parent.keyed[token] = created;
+    created.preserveGaps = parent.preserveGaps || token.quoted;
+    if (appending) parent.appended.push(created);
+    else {
+      parent.keyed[token.value] = created;
+      if (token.quoted) parent.quotedKeys = HashSet.add(parent.quotedKeys, token.value);
+    }
     return created;
   });
-  if (last === "") {
+  if (last.value === "" && !last.quoted) {
     node.appended.push(new Leaf([value]));
     return;
   }
-  const existing = R.get(node.keyed, last);
+  const existing = R.get(node.keyed, last.value);
   if (Option.isSome(existing) && existing.value instanceof Leaf) existing.value.values.push(value);
-  else node.keyed[last] = new Leaf([value]);
+  else node.keyed[last.value] = new Leaf([value]);
+  if (last.quoted) node.quotedKeys = HashSet.add(node.quotedKeys, last.value);
 }
 
 /** The members of an encoded AST that are objects or arrays: unions flattened, suspensions forced. */
@@ -179,20 +272,34 @@ function finaliseSlot(slot: Slot, encoded: Option.Option<SchemaAST.AST>): FormBo
 const byIndex = Order.mapInput(Order.Number, ([key]: readonly [string, Slot]) => Number(key));
 
 /**
- * Turn a branch into an array when every key is an index (unless the schema
- * expects a record there), compacted in index order with appended items
- * last; otherwise into an object.
+ * Turn a branch into an array when every unquoted key is an index (unless the
+ * schema expects a record there). Ordinary names are compacted in index order;
+ * encoder-produced arrays keep their explicit indices and gaps. Appended items
+ * go last; otherwise the branch becomes an object.
  */
 function finaliseBranch(branch: Branch, encoded: Option.Option<SchemaAST.AST>): FormBodyValue {
   const keyed = R.toEntries(branch.keyed);
   const appended = Arr.map(branch.appended, (slot) =>
     finaliseSlot(slot, encodedChild(encoded, "")),
   );
-  if (Arr.every(keyed, ([key]) => isIndexToken(key)) && !expectsRecord(encoded)) {
+  if (
+    Arr.every(keyed, ([key]) => isIndexToken(key) && !HashSet.has(branch.quotedKeys, key)) &&
+    !expectsRecord(encoded)
+  ) {
     const items = Arr.sort(
       Arr.filter(keyed, ([key]) => Number(key) <= maxArrayIndex),
       byIndex,
     );
+    if (branch.preserveGaps) {
+      const lastIndex = Arr.reduce(items, -1, (last, [key]) => Math.max(last, Number(key)));
+      const sparse: Array<FormBodyValue> = [];
+      sparse.length = lastIndex + 1;
+      Arr.forEach(items, ([key, slot]) => {
+        sparse[Number(key)] = finaliseSlot(slot, encodedChild(encoded, key));
+      });
+      sparse.push(...appended);
+      return sparse;
+    }
     return [
       ...Arr.map(items, ([key, slot]) => finaliseSlot(slot, encodedChild(encoded, key))),
       ...appended,
@@ -220,7 +327,7 @@ function finaliseRecord(
 }
 
 /** Normalise a source into `[name, value]` entries. */
-function entriesOf(source: FormBodySource): Iterable<readonly [string, FormDataEntryValue]> {
+function entriesOf(source: FormBodySource): Iterable<FormBodyEntry> {
   if (source instanceof FormData || source instanceof URLSearchParams) return source.entries();
   return source;
 }
@@ -229,13 +336,13 @@ function entriesOf(source: FormBodySource): Iterable<readonly [string, FormDataE
  * Parse a form body into a nested object / array tree. Field names use dot or
  * bracket path notation (see {@link parseFieldPath}); a name posted more than
  * once (bare or indexed) collects its values into an array; `File` values
- * pass through. A node whose keys are all indexes becomes an array,
- * compacted in index order (a row removed client-side leaves no hole), unless
- * `schema`'s encoded side expects an object there (a `Schema.Record` keyed by
- * numeric ids), when the indexes stay keys. A node mixing indexes and names
- * stays an object, so nothing posted is dropped. The result is ready to hand
- * to `Schema.decodeUnknown` with a schema whose leaves coerce the string
- * inputs.
+ * pass through. A node whose unquoted keys are all indexes becomes an array,
+ * compacted in index order unless a quoted parent key marks it as encoder-
+ * produced, when explicit indices and gaps are preserved. If `schema`'s
+ * encoded side expects an object there (a `Schema.Record` keyed by numeric
+ * ids), the indexes stay keys. A node mixing indexes and names stays an
+ * object, so nothing posted is dropped. The result is ready to hand to
+ * `Schema.decodeUnknown` with a schema whose leaves coerce the string inputs.
  *
  * @example
  * ```ts
@@ -257,7 +364,7 @@ function entriesOf(source: FormBodySource): Iterable<readonly [string, FormDataE
  */
 export function formDataToObject(source: FormBodySource, schema?: Schema.Top): FormBodyRecord {
   const root = Arr.reduce(entriesOf(source), new Branch(), (branch, [name, value]) => {
-    const tokens = parseFieldPath(name);
+    const tokens = fieldTokens(name);
     if (Arr.isReadonlyArrayNonEmpty(tokens) && isSafePath(tokens)) assign(branch, tokens, value);
     return branch;
   });
@@ -267,6 +374,95 @@ export function formDataToObject(source: FormBodySource, schema?: Schema.Top): F
     Arr.map(root.appended, (slot) => finaliseSlot(slot, encodedChild(encoded, ""))),
     encoded,
   );
+}
+
+/** Whether a value is a `Blob` (a `File` is one), including runtimes without a global `Blob`. */
+const isBlob = (value: Path.FormValue): value is Blob =>
+  !P.isUndefined(globalThis.Blob) && value instanceof Blob;
+
+/** Encode a `Date` as its UTC calendar day, or `None` for an invalid `Date`. */
+const encodeDate = (value: Date): Option.Option<string> => {
+  if (Number.isNaN(value.getTime())) return Option.none();
+  const iso = value.toISOString();
+  return Option.some(iso.slice(0, iso.indexOf("T")));
+};
+
+/** Whether dot / bracket notation would change the meaning of a record key. */
+const needsQuotedKey = (key: string): boolean =>
+  key === "" || isIndexToken(key) || /[.[\]"\\]/.test(key);
+
+/** Append a literal record key to an encoded path. */
+const appendKey = (prefix: string, key: string, quoted: boolean): string =>
+  quoted ? `${prefix}[${encodeJsonString(key)}]` : prefix ? `${prefix}.${key}` : key;
+
+/** Append the entries for one named value to `out`, recursing into containers. */
+function appendEntries(out: Array<FormBodyEntry>, key: string, value: Path.FormValue): void {
+  if (value === null) {
+    out.push([key, ""]);
+  } else if (isBlob(value)) {
+    out.push([key, value]);
+  } else if (value instanceof Date) {
+    const encoded = encodeDate(value);
+    if (Option.isSome(encoded)) out.push([key, encoded.value]);
+  } else if (Array.isArray(value)) {
+    value.forEach((item, i) => appendEntries(out, `${key}[${i}]`, item));
+  } else if (P.isObject(value)) {
+    appendFields(out, value, key);
+  } else if (P.isString(value) || P.isNumber(value) || P.isBoolean(value) || P.isBigInt(value)) {
+    out.push([key, String(value)]);
+  }
+}
+
+/** Append an object's own enumerable fields to `out`. */
+function appendFields(
+  out: Array<FormBodyEntry>,
+  data: R.ReadonlyRecord<string, Path.FormValue>,
+  prefix: string,
+): void {
+  Arr.forEach(R.toEntries(data), ([key, value]) =>
+    appendEntries(out, appendKey(prefix, key, Array.isArray(value) || needsQuotedKey(key)), value),
+  );
+}
+
+/** Quote an already-parsed prefix when the value at it is an array. */
+const quotePrefix = (prefix: string): string =>
+  Arr.map(fieldTokens(prefix), (token) =>
+    token.value === "" && !token.quoted
+      ? "[]"
+      : !token.quoted && isIndexToken(token.value)
+        ? `[${token.value}]`
+        : `[${encodeJsonString(token.value)}]`,
+  ).join("");
+
+/** Flatten `data` into form-body entries, `Blob` / `File` leaves included. */
+function toBodyEntries(data: Path.FormValue, prefix: string): Array<FormBodyEntry> {
+  const out: Array<FormBodyEntry> = [];
+  if (prefix) appendEntries(out, Array.isArray(data) ? quotePrefix(prefix) : prefix, data);
+  else if (P.isObject(data)) appendFields(out, data, "");
+  return out;
+}
+
+/**
+ * Flatten a nested form value into `[name, value]` entries using path notation.
+ * Objects use dotted names and arrays use indexed names. A record key that is
+ * empty, numeric, or contains `.`, `[`, `]`, a quote or a backslash uses quoted
+ * brackets so it remains one literal key. An array's parent key is also quoted,
+ * allowing {@link formDataToObject} to preserve omitted items' indices.
+ *
+ * Strings, numbers, booleans and bigints are stringified; `null` becomes `""`.
+ * A `Date` becomes the `YYYY-MM-DD` of its UTC calendar day, and an invalid
+ * `Date` is omitted. `Blob` / `File` leaves pass through. `undefined` leaves
+ * and empty containers contribute no entries.
+ */
+export function toEntries(data: Path.FormValue, prefix = ""): Array<FormBodyEntry> {
+  return toBodyEntries(data, prefix);
+}
+
+/** Serialise a nested form value into a {@link FormData} body for submission. */
+export function encode(data: Path.FormValue): FormData {
+  const formData = new FormData();
+  Arr.forEach(toEntries(data), ([key, value]) => formData.append(key, value));
+  return formData;
 }
 
 /**

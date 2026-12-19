@@ -1,6 +1,19 @@
-import { describe, expect, it } from "vite-plus/test";
+import * as Arr from "effect/Array";
+import * as Arbitrary from "effect/Arbitrary";
+import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
-import { formDataToObject, parseFieldPath } from "../src/FormData.ts";
+import { it } from "@effect/vitest";
+import { assert, describe, expect } from "vite-plus/test";
+import { encode, formDataToObject, parseFieldPath, toEntries } from "../src/FormData.ts";
+
+const sparse = <A>(length: number, entries: ReadonlyArray<readonly [number, A]>): Array<A> => {
+  const values: Array<A> = [];
+  values.length = length;
+  Arr.forEach(entries, ([index, value]) => {
+    values[index] = value;
+  });
+  return values;
+};
 
 describe("parseFieldPath", () => {
   it("parses dot notation", () => {
@@ -20,6 +33,11 @@ describe("parseFieldPath", () => {
   it("mixes dot and bracket", () => {
     expect(parseFieldPath("a.b[0].c")).toEqual(["a", "b", "0", "c"]);
   });
+
+  it("parses quoted literal keys without splitting their contents", () => {
+    expect(parseFieldPath('settings["v1.2"]["tags[x]"]')).toEqual(["settings", "v1.2", "tags[x]"]);
+    expect(parseFieldPath('[""]["a\\"b"]["c\\\\d"]')).toEqual(["", 'a"b', "c\\d"]);
+  });
 });
 
 describe("formDataToObject", () => {
@@ -33,6 +51,20 @@ describe("formDataToObject", () => {
     fd.append("author.name", "Ada");
     fd.append("author[email]", "ada@example.com");
     expect(formDataToObject(fd)).toEqual({ author: { name: "Ada", email: "ada@example.com" } });
+  });
+
+  it("keeps quoted keys literal, including numeric and empty keys", () => {
+    const out = formDataToObject(
+      new URLSearchParams([
+        ['settings["v1.2"]', "semver"],
+        ['settings["tags[x]"]', "tag"],
+        ['settings["0"]', "zero"],
+        ['settings[""]', "empty"],
+      ]),
+    );
+    expect(out).toEqual({
+      settings: { "v1.2": "semver", "tags[x]": "tag", "0": "zero", "": "empty" },
+    });
   });
 
   it("builds arrays from indexed keys", () => {
@@ -126,6 +158,101 @@ describe("formDataToObject", () => {
     ).toEqual({ a: "1", b: "2" });
   });
 });
+
+describe("toEntries / encode round trips", () => {
+  it("encodes ambiguous record keys as quoted literal keys", () => {
+    expect(toEntries({ settings: { "v1.2": "semver", "tags[x]": "tag" } })).toEqual([
+      ['settings["v1.2"]', "semver"],
+      ['settings["tags[x]"]', "tag"],
+    ]);
+
+    const value = {
+      settings: {
+        "v1.2": "semver",
+        "tags[x]": "tag",
+        'quote"[\\]': "punctuation",
+        "": "empty",
+        "0": "zero",
+      },
+    };
+    expect(formDataToObject(encode(value))).toStrictEqual(value);
+  });
+
+  it("preserves sparse array indices and holes", () => {
+    const value = {
+      rows: sparse(3, [
+        [0, "first"],
+        [2, "last"],
+      ]),
+    };
+    expect(toEntries(value)).toEqual([
+      ['["rows"][0]', "first"],
+      ['["rows"][2]', "last"],
+    ]);
+
+    const decoded = formDataToObject(encode(value));
+    expect(decoded).toStrictEqual(value);
+    expect(Array.isArray(decoded.rows) && Object.hasOwn(decoded.rows, 1)).toBe(false);
+  });
+
+  it("preserves the indices of omitted array leaves", () => {
+    expect(formDataToObject(encode({ rows: ["first", undefined, "last"] }))).toStrictEqual({
+      rows: sparse(3, [
+        [0, "first"],
+        [2, "last"],
+      ]),
+    });
+  });
+
+  it("preserves sparse indices with a path prefix", () => {
+    const rows = sparse(3, [
+      [0, "first"],
+      [2, "last"],
+    ]);
+    const entries = toEntries(rows, "rows");
+    expect(entries).toEqual([
+      ['["rows"][0]', "first"],
+      ['["rows"][2]', "last"],
+    ]);
+    expect(formDataToObject(entries)).toStrictEqual({ rows });
+  });
+});
+
+const withoutSurrogates = (value: string): string => value.replace(/[\uD800-\uDFFF]/g, "x");
+const specialRecords = Arbitrary.map(
+  Arbitrary.array(Arbitrary.schema(Schema.Tuple([Schema.String, Schema.String])), {
+    minLength: 1,
+    maxLength: 5,
+  }),
+  (entries) =>
+    R.fromEntries(
+      entries.map(([key, value]) => [`v1.${withoutSurrogates(key)}[x]`, withoutSurrogates(value)]),
+    ),
+);
+const sparseStrings = Arbitrary.map(
+  Arbitrary.schema(Schema.Tuple([Schema.String, Schema.String])),
+  ([first, last]) =>
+    sparse(3, [
+      [0, withoutSurrogates(first)],
+      [2, withoutSurrogates(last)],
+    ]),
+);
+const roundTripValues = Arbitrary.map(
+  Arbitrary.all({
+    settings: specialRecords,
+    rows: sparseStrings,
+    nested: Arbitrary.map(sparseStrings, (rows) => ({ "deep.key": rows })),
+  }),
+  ({ settings, rows, nested }) => ({ settings, rows, nested }),
+);
+
+it.prop(
+  "encode and formDataToObject round-trip generated path trees",
+  [roundTripValues],
+  ([value]) => {
+    assert.deepStrictEqual<unknown>(formDataToObject(encode(value)), value);
+  },
+);
 
 describe("formDataToObject on hostile field names", () => {
   const prototypePaths = [
