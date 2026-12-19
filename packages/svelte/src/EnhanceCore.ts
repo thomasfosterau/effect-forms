@@ -8,7 +8,7 @@
  * @module effect-forms-svelte/EnhanceCore
  */
 
-import { Errors, type Path, Result, State } from "@thomasfosterau/effect-forms";
+import { Errors, Path, Result, State } from "@thomasfosterau/effect-forms";
 import * as Arr from "effect/Array";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
@@ -24,13 +24,6 @@ const { failure, success } = Result;
 
 /** A form-body entry: a stringified leaf, or a `Blob` / `File` passed through. */
 type BodyEntry = [string, string | Blob];
-
-/**
- * Whether a value is a `Blob` (a `File` is one). Guards on `globalThis.Blob`
- * so it holds in any runtime, including one without a global `Blob`.
- */
-const isBlob = (value: Path.FormValue): value is Blob =>
-  !P.isUndefined(globalThis.Blob) && value instanceof Blob;
 
 /**
  * Encode a `Date` as the `YYYY-MM-DD` of its UTC calendar day, or `None` for
@@ -49,7 +42,7 @@ const encodeDate = (value: Date): Option.Option<string> => {
 function appendEntries(out: Array<BodyEntry>, key: string, value: Path.FormValue): void {
   if (value === null) {
     out.push([key, ""]);
-  } else if (isBlob(value)) {
+  } else if (Path.isBlob(value)) {
     out.push([key, value]);
   } else if (value instanceof Date) {
     const encoded = encodeDate(value);

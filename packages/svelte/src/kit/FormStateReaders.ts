@@ -83,7 +83,7 @@ const PostedTree: Schema.Codec<Path.FormValue> = Schema.Union([
   Schema.Null,
   Schema.Undefined,
   Schema.Date,
-  Schema.instanceOf(Blob),
+  Schema.declare(Path.isBlob),
   Schema.Array(Schema.suspend((): Schema.Codec<Path.FormValue> => PostedTree)),
   Schema.Record(
     Schema.String,
@@ -100,7 +100,7 @@ const isList = (value: Path.FormValue): value is ReadonlyArray<Path.FormValue> =
 
 /** Whether a posted node is a record of children (a `Date` or `Blob` leaf is an object, but not one). */
 const isRecord = (value: Path.FormValue): value is { readonly [key: string]: Path.FormValue } =>
-  P.isReadonlyObject(value) && !isList(value) && !P.isDate(value) && !(value instanceof Blob);
+  P.isReadonlyObject(value) && !isList(value) && !P.isDate(value) && !Path.isBlob(value);
 
 /**
  * Every leaf of a posted value tree, keyed by its flat field name under
@@ -117,7 +117,7 @@ const postedLeaves = (value: Path.FormValue, prefix: Issues.FormPath): Array<[st
   if (isRecord(value)) {
     return Arr.flatMap(R.toEntries(value), ([key, item]) => postedLeaves(item, [...prefix, key]));
   }
-  if (value instanceof Blob) return [];
+  if (Path.isBlob(value)) return [];
   return [[Path.toString(prefix), P.isString(value) ? value : String(value)]];
 };
 

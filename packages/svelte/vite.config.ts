@@ -79,24 +79,5 @@ export default defineConfig(({ mode }) => ({
 
   test: {
     include: ["tests/**/*.test.ts"],
-    coverage: {
-      provider: "istanbul",
-      reporter: ["text-summary", "json-summary", "json"],
-      reportsDirectory: "./coverage",
-      // The thresholds gate the pure modules, not the rune store.
-      include: [
-        "src/Tainted.ts",
-        "src/ClientValidate.ts",
-        "src/EnhanceCore.ts",
-        "src/Listeners.ts",
-        "src/kit/ActionRedirect.ts",
-        "src/kit/CommandFailure.ts",
-        "src/kit/FormAction.ts",
-        "src/kit/FormStateReaders.ts",
-        "src/kit/Pointer.ts",
-      ],
-      exclude: ["**/*.d.ts"],
-      thresholds: { statements: 80, branches: 80, functions: 80, lines: 80 },
-    },
   },
 }));

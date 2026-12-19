@@ -406,6 +406,34 @@ describe("enhance — change listeners and teardown", () => {
     action.destroy();
   });
 
+  it("tracks direct data edits and notifies listeners from the shared watcher", () => {
+    const seen: string[] = [];
+    const validated: string[] = [];
+    const store = createForm(
+      { schema: ActionForm, defaults: { title: "" } },
+      {
+        listeners: { onChange: ({ path }) => seen.push(String(path)) },
+        validators: (o) => [
+          Validate.on(o.key("title"), {
+            onChange: (title) => {
+              validated.push(title);
+              return undefined;
+            },
+          }),
+        ],
+      },
+    );
+    const action = store.enhance(mount());
+    flushSync();
+
+    store.data = { ...store.data, title: "Hello" };
+    flushSync();
+    expect(seen).toEqual(["title"]);
+    expect(validated).toEqual(["Hello"]);
+
+    action.destroy();
+  });
+
   it("stops listening, and stops submitting, once destroyed", () => {
     const seen: string[] = [];
     const bodies: FormData[] = [];

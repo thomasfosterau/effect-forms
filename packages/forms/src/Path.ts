@@ -46,7 +46,7 @@ export type FormValue = FormLeaf | ReadonlyArray<FormValue> | { readonly [key: s
 type Container = ReadonlyArray<FormValue> | { readonly [key: string]: FormValue };
 
 /** Whether `value` is a `Blob` (a `File` is one); holds in a runtime without a global `Blob`. */
-const isBlob = (value: FormValue): value is Blob =>
+export const isBlob = (value: unknown): value is Blob =>
   !P.isUndefined(globalThis.Blob) && value instanceof Blob;
 
 /** Whether `value` holds children (a `Date` or `Blob` leaf is an object, but not a container). */

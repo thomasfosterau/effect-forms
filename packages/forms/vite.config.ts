@@ -53,12 +53,5 @@ export default defineConfig({
 
   test: {
     include: ["tests/**/*.test.ts"],
-    coverage: {
-      provider: "istanbul",
-      reporter: ["text-summary", "json-summary", "json"],
-      reportsDirectory: "./coverage",
-      include: ["src/**/*.ts"],
-      exclude: ["**/*.d.ts"],
-    },
   },
 });

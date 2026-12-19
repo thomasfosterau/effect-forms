@@ -165,13 +165,13 @@ export default defineConfig({
       },
       ci: {
         command:
-          "vp check && vp run check && vp run -r test:unit && vp run -r build && vp run docgen && pnpm audit --audit-level high",
+          "vp check && vp run check && vp run test:coverage && vp run -r build && vp run docgen && pnpm audit --audit-level high",
         cache: false,
       },
       // The `latest` CI leg: only what runs on Node, so the Node-independent
       // gates run once (create's docs/testing.md).
       "ci:node": {
-        command: "vp run -r test:unit && vp run -r build",
+        command: "vp run test:coverage && vp run -r build",
         cache: false,
       },
       // One Istanbul map over every package, which `fallow audit` reads.
@@ -235,7 +235,16 @@ export default defineConfig({
       reporter: ["text-summary", "json-summary", "json"],
       reportsDirectory: "./coverage",
       include: ["packages/*/src/**/*.ts"],
-      exclude: ["**/*.d.ts"],
+      exclude: [
+        "**/*.d.ts",
+        // The rune store is compiled and exercised by
+        // packages/svelte/tests/FormStore.svelte.test.ts; its size would dominate the pure-module floors.
+        "packages/svelte/src/FormStore.svelte.ts",
+      ],
+      thresholds: {
+        "packages/forms/src/**": { statements: 90, branches: 85, functions: 90, lines: 90 },
+        "packages/svelte/src/**": { statements: 80, branches: 80, functions: 80, lines: 80 },
+      },
     },
   },
 });

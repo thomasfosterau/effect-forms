@@ -1,10 +1,11 @@
 import * as Option from "effect/Option";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import {
   clearAll,
   fromString,
   getAt,
   insertAt,
+  isBlob,
   isUnder,
   moveAt,
   remapIndex,
@@ -15,6 +16,24 @@ import {
   swapAt,
   toString,
 } from "../src/Path.ts";
+
+describe("Path.isBlob", () => {
+  it("recognizes Blob and File values and rejects other leaves", () => {
+    expect(isBlob(new Blob(["x"]))).toBe(true);
+    expect(isBlob(new File(["x"], "a.txt"))).toBe(true);
+    expect(isBlob("x")).toBe(false);
+    expect(isBlob({})).toBe(false);
+  });
+
+  it("returns false when a global Blob is unavailable", () => {
+    vi.stubGlobal("Blob", undefined);
+    try {
+      expect(isBlob({})).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
 
 describe("Path.getAt", () => {
   const data = { author: { name: "Ada" }, tags: ["a", "b"] };

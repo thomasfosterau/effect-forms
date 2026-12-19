@@ -120,7 +120,7 @@ export type AsyncFieldValidator<A, R = never> = (
 
 /**
  * The validators one field declares, mirroring TanStack Form's per-field
- * `validators` option. `asyncDebounceMs` (default `0`, meaning no debounce)
+ * `validators` option. `asyncDebounce` (default `0`, meaning no debounce)
  * governs both async variants; see {@link runAsyncFieldValidator} for how the
  * debounce and cancellation actually work.
  */
@@ -129,7 +129,7 @@ export interface FieldValidators<A, R = never> {
   readonly onBlur?: SyncFieldValidator<A>;
   readonly onChangeAsync?: AsyncFieldValidator<A, R>;
   readonly onBlurAsync?: AsyncFieldValidator<A, R>;
-  readonly asyncDebounceMs?: number;
+  readonly asyncDebounce?: Duration.Input;
 }
 
 /**
@@ -145,7 +145,7 @@ export function runSyncFieldValidator<A>(
 }
 
 /**
- * Build the Effect an {@link AsyncFieldValidator} run is: sleep `debounceMs`
+ * Build the Effect an {@link AsyncFieldValidator} run is: sleep `debounce`
  * (a no-op at `0`, the default), then run `validator` and fold its output
  * into {@link FormIssue}s.
  *
@@ -162,10 +162,10 @@ export function runSyncFieldValidator<A>(
 export function runAsyncFieldValidator<A, R>(
   validator: AsyncFieldValidator<A, R>,
   value: A,
-  debounceMs = 0,
+  debounce: Duration.Input = 0,
 ): Effect.Effect<ReadonlyArray<FormIssue>, never, R> {
   return Effect.gen(function* () {
-    if (debounceMs > 0) yield* Effect.sleep(Duration.millis(debounceMs));
+    if (Duration.toMillis(debounce) > 0) yield* Effect.sleep(debounce);
     const output = yield* validator(value);
     return filterOutputToFormIssues(output);
   });
@@ -180,7 +180,7 @@ export interface ResolvedFieldTrigger<A, R = never> {
   readonly sync: Option.Option<SyncFieldValidator<A>>;
   /** The async validator registered for the trigger, if any. */
   readonly async: Option.Option<AsyncFieldValidator<A, R>>;
-  readonly asyncDebounceMs: number;
+  readonly asyncDebounce: Duration.Input;
 }
 
 /**
@@ -199,7 +199,7 @@ export function resolveFieldTrigger<A, R = never>(
     async: Option.fromUndefinedOr(
       trigger === "change" ? validators?.onChangeAsync : validators?.onBlurAsync,
     ),
-    asyncDebounceMs: validators?.asyncDebounceMs ?? 0,
+    asyncDebounce: validators?.asyncDebounce ?? 0,
   };
 }
 
@@ -262,7 +262,7 @@ export function on<S, V, R = never>(
         onSome: (value): FieldRun<R> => ({
           sync: Option.map(resolved.sync, (validator) => runSyncFieldValidator(validator, value)),
           async: Option.map(resolved.async, (validator) =>
-            runAsyncFieldValidator(validator, value, resolved.asyncDebounceMs),
+            runAsyncFieldValidator(validator, value, resolved.asyncDebounce),
           ),
         }),
       });
