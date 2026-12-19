@@ -8,12 +8,17 @@
  * @module effect-forms-svelte/EnhanceCore
  */
 
-import { Errors, Path, Result, State } from "@thomasfosterau/effect-forms";
+import {
+  Errors,
+  FormData as FormBody,
+  type Path,
+  Result,
+  State,
+} from "@thomasfosterau/effect-forms";
 import * as Arr from "effect/Array";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
-import * as R from "effect/Record";
 import type * as Types from "effect/Types";
 
 // Terse local aliases onto the namespaced core exports.
@@ -22,105 +27,20 @@ type FormErrors = Errors.FormErrors;
 type FormState<A, Message = unknown> = State.FormState<A, Message>;
 const { failure, success } = Result;
 
-/** A form-body entry: a stringified leaf, or a `Blob` / `File` passed through. */
-type BodyEntry = [string, string | Blob];
-
 /**
- * Encode a `Date` as the `YYYY-MM-DD` of its UTC calendar day, or `None` for
- * an invalid `Date`. The UTC day round-trips: a `YYYY-MM-DD` string
- * decodes to UTC midnight. Taking everything before the `T` keeps
- * `toISOString`'s expanded form for a year outside 0000–9999
- * (`+010000-01-01`), where a fixed 10-character slice would cut it off.
- */
-const encodeDate = (value: Date): Option.Option<string> => {
-  if (Number.isNaN(value.getTime())) return Option.none();
-  const iso = value.toISOString();
-  return Option.some(iso.slice(0, iso.indexOf("T")));
-};
-
-/** Append the entries for one named value to `out`, recursing into containers. */
-function appendEntries(out: Array<BodyEntry>, key: string, value: Path.FormValue): void {
-  if (value === null) {
-    out.push([key, ""]);
-  } else if (Path.isBlob(value)) {
-    out.push([key, value]);
-  } else if (value instanceof Date) {
-    const encoded = encodeDate(value);
-    if (Option.isSome(encoded)) out.push([key, encoded.value]);
-  } else if (Array.isArray(value)) {
-    value.forEach((item, i) => appendEntries(out, `${key}[${i}]`, item));
-  } else if (P.isObject(value)) {
-    appendFields(out, value, key);
-  } else if (P.isString(value) || P.isNumber(value) || P.isBoolean(value) || P.isBigInt(value)) {
-    out.push([key, String(value)]);
-  }
-  // `undefined` leaves are omitted.
-}
-
-/** Append an object's own enumerable fields to `out`, as `prefix.key` names. */
-function appendFields(
-  out: Array<BodyEntry>,
-  data: R.ReadonlyRecord<string, Path.FormValue>,
-  prefix: string,
-): void {
-  Arr.forEach(R.toEntries(data), ([key, value]) =>
-    appendEntries(out, prefix ? `${prefix}.${key}` : key, value),
-  );
-}
-
-/** Flatten `data` into form-body entries, `Blob` / `File` leaves included. */
-function toBodyEntries(data: Path.FormValue, prefix: string): Array<BodyEntry> {
-  const out: Array<BodyEntry> = [];
-  if (prefix) appendEntries(out, prefix, data);
-  else if (P.isObject(data)) {
-    appendFields(out, data, "");
-  }
-  return out;
-}
-
-/**
- * Flatten a nested data object into `[name, value]` string entries using path
- * notation.
- *
- * Nested objects become dotted names (`author.name`) and array items indexed
- * names (`tags[0]`). Each leaf kind is handled as follows:
- *
- * - A `string`, `number`, `boolean` or `bigint` is stringified.
- * - `null` becomes `""`.
- * - A `Date` becomes the `YYYY-MM-DD` of its **UTC** calendar day (what
- *   `<input type="date">` submits, and what `Schema.DateFromString` decodes
- *   back to UTC midnight); the time of day is dropped, so a datetime needs its
- *   own string field. An invalid `Date` is omitted.
- * - A `Blob` or `File` is omitted here, since a string entry can't carry it;
- *   {@link objectToFormData} keeps it.
- * - An `undefined` is omitted, as `JSON.stringify` omits such object
- *   properties.
- * - A record contributes its own enumerable fields, so an empty one contributes
- *   no entries. (`data` is a {@link Path.FormValue}, so a function, symbol,
- *   `Map` or `Set` is a type error.)
- *
- * An omitted array item leaves a gap (where `JSON.stringify` would write
- * `null`), so the remaining items keep their indices (`tags[0]`, `tags[2]`).
+ * Flatten a nested data object into `[name, value]` string entries using the
+ * core's {@link FormBody.toEntries} path encoding. `Blob` / `File` leaves are
+ * omitted here; {@link objectToFormData} keeps them.
  */
 export function objectToEntries(data: Path.FormValue, prefix = ""): Array<[string, string]> {
-  return toBodyEntries(data, prefix).filter((entry): entry is [string, string] =>
+  return FormBody.toEntries(data, prefix).filter((entry): entry is [string, string] =>
     P.isString(entry[1]),
   );
 }
 
-/**
- * Serialise the store's data into a {@link FormData} body for submission.
- *
- * Names and leaves follow {@link objectToEntries}, except that a `Blob` or
- * `File` leaf is appended as a file (a `File` keeps its name; a bare `Blob`
- * arrives as a `File` named `"blob"`, the `FormData` default), as an
- * `<input type="file">` would submit it, so it reaches the core's
- * `FormData.formDataToObject` (`@thomasfosterau/effect-forms`) unchanged.
- */
+/** Serialise the store's data with the core's {@link FormBody.encode}. */
 export function objectToFormData(data: Path.FormValue): FormData {
-  const formData = new FormData();
-  Arr.forEach(toBodyEntries(data, ""), ([key, value]) => formData.append(key, value));
-  return formData;
+  return FormBody.encode(data);
 }
 
 /** The `_tag`s of the four {@link FormActionResult} variants. */

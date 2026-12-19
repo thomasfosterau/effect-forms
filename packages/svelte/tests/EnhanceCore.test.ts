@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import { FormData as FormBody, Result, State } from "@thomasfosterau/effect-forms";
 import * as DateTime from "effect/DateTime";
@@ -18,6 +19,15 @@ type FormActionResult<A, Message = unknown> = Result.FormActionResult<A, Message
 const { failure, success } = Result;
 const makeFormState = State.make;
 
+const sparse = <A>(length: number, entries: ReadonlyArray<readonly [number, A]>): Array<A> => {
+  const values: Array<A> = [];
+  values.length = length;
+  Arr.forEach(entries, ([index, value]) => {
+    values[index] = value;
+  });
+  return values;
+};
+
 describe("objectToEntries / objectToFormData", () => {
   it("flattens scalars and nested objects", () => {
     expect(objectToEntries({ title: "Hi", author: { name: "Ada" } })).toEqual([
@@ -28,8 +38,8 @@ describe("objectToEntries / objectToFormData", () => {
 
   it("indexes arrays", () => {
     expect(objectToEntries({ tags: ["a", "b"] })).toEqual([
-      ["tags[0]", "a"],
-      ["tags[1]", "b"],
+      ['["tags"][0]', "a"],
+      ['["tags"][1]', "b"],
     ]);
   });
 
@@ -66,9 +76,9 @@ describe("objectToEntries / objectToFormData", () => {
 
   it("omits undefined items in an array, keeping the others' indices", () => {
     expect(objectToEntries({ list: ["a", undefined, null, 2n] })).toEqual([
-      ["list[0]", "a"],
-      ["list[2]", ""],
-      ["list[3]", "2"],
+      ['["list"][0]', "a"],
+      ['["list"][2]', ""],
+      ['["list"][3]', "2"],
     ]);
   });
 
@@ -81,6 +91,17 @@ describe("objectToEntries / objectToFormData", () => {
     const fd = objectToFormData({ a: "1", b: "2" });
     expect(fd.get("a")).toBe("1");
     expect(fd.get("b")).toBe("2");
+  });
+
+  it("round-trips literal record keys and sparse arrays through the core parser", () => {
+    const value = {
+      settings: { "v1.2": "semver", "tags[x]": "tag" },
+      rows: sparse(3, [
+        [0, "first"],
+        [2, "last"],
+      ]),
+    };
+    expect(FormBody.formDataToObject(objectToFormData(value))).toStrictEqual(value);
   });
 });
 
@@ -112,8 +133,8 @@ describe("objectToEntries / objectToFormData: File, Blob, Date and keyless objec
 
   it("appends a File array item under its index", async () => {
     const fd = objectToFormData({ files: ["note", file()] });
-    expect(fd.get("files[0]")).toBe("note");
-    const got = fd.get("files[1]");
+    expect(fd.get('["files"][0]')).toBe("note");
+    const got = fd.get('["files"][1]');
     assert.instanceOf(got, File);
     expect(got.name).toBe("avatar.png");
     expect(await got.text()).toBe("hello");
@@ -128,10 +149,19 @@ describe("objectToEntries / objectToFormData: File, Blob, Date and keyless objec
   });
 
   it("omits File and Blob leaves from the string-only objectToEntries, keeping other indices", () => {
-    expect(objectToEntries({ avatar: file(), list: [new Blob(["x"]), "b"], title: "Hi" })).toEqual([
-      ["list[1]", "b"],
+    const entries = objectToEntries({
+      avatar: file(),
+      list: [new Blob(["x"]), "b"],
+      title: "Hi",
+    });
+    expect(entries).toEqual([
+      ['["list"][1]', "b"],
       ["title", "Hi"],
     ]);
+    expect(FormBody.formDataToObject(entries)).toStrictEqual({
+      list: sparse(2, [[1, "b"]]),
+      title: "Hi",
+    });
   });
 
   it("encodes a Date as its YYYY-MM-DD, top-level, nested and as an array item", () => {
@@ -139,7 +169,7 @@ describe("objectToEntries / objectToFormData: File, Blob, Date and keyless objec
     expect(objectToEntries({ born, author: { born }, dates: [born] })).toEqual([
       ["born", "2026-10-09"],
       ["author.born", "2026-10-09"],
-      ["dates[0]", "2026-10-09"],
+      ['["dates"][0]', "2026-10-09"],
     ]);
   });
 
@@ -170,7 +200,7 @@ describe("objectToEntries / objectToFormData: File, Blob, Date and keyless objec
   it("omits an invalid Date rather than throwing, keeping other indices", () => {
     const invalid = invalidDate();
     expect(objectToEntries({ born: invalid, dates: [invalid, utcDate(0)] })).toEqual([
-      ["dates[1]", "1970-01-01"],
+      ['["dates"][1]', "1970-01-01"],
     ]);
   });
 
