@@ -7,7 +7,7 @@
 import { Focus } from "@thomasfosterau/effect-forms";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { formStateOf, issuesFor, rootIssuesOf, valueOf } from "../../src/kit/index.ts";
 
 /** The input the routes below post: a focus on each of its fields. */
@@ -30,6 +30,8 @@ const failedSubmission = {
 };
 
 describe("formStateOf", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it("reads the state a failed form action carried", () => {
     const state = formStateOf(failedSubmission);
     expect(Option.map(state, ({ data }) => data?.["name"])).toEqual(Option.some("Balcony"));
@@ -51,12 +53,8 @@ describe("formStateOf", () => {
 
   it("reads posted values when a global Blob is unavailable", () => {
     vi.stubGlobal("Blob", undefined);
-    try {
-      const state = formStateOf({ form: { data: { name: "Balcony" } } });
-      expect(valueOf(state, field.key("name"))).toBe("Balcony");
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    const state = formStateOf({ form: { data: { name: "Balcony" } } });
+    expect(valueOf(state, field.key("name"))).toBe("Balcony");
   });
 });
 

@@ -1,5 +1,5 @@
 import * as Option from "effect/Option";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   clearAll,
   fromString,
@@ -18,6 +18,8 @@ import {
 } from "../src/Path.ts";
 
 describe("Path.isBlob", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it("recognizes Blob and File values and rejects other leaves", () => {
     expect(isBlob(new Blob(["x"]))).toBe(true);
     expect(isBlob(new File(["x"], "a.txt"))).toBe(true);
@@ -27,11 +29,7 @@ describe("Path.isBlob", () => {
 
   it("returns false when a global Blob is unavailable", () => {
     vi.stubGlobal("Blob", undefined);
-    try {
-      expect(isBlob({})).toBe(false);
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    expect(isBlob({})).toBe(false);
   });
 });
 
