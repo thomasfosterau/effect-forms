@@ -1,5 +1,25 @@
 # @thomasfosterau/effect-forms-svelte
 
+## 0.8.0
+
+### Minor Changes
+
+- 119a01c: Form-body encoding and parsing now round-trip literal record keys and sparse array indices.
+
+  - Add `FormData.toEntries` / `FormData.encode` in core; the Svelte binding's `objectToEntries` / `objectToFormData` delegate to them so both packages share one path notation.
+  - Encode empty, numeric, or dot / bracket / quote / backslash-containing record keys as quoted bracket keys, and parse them as literal keys rather than nested paths or array indices.
+  - Quote encoder-produced array parent keys so the parser preserves explicit indices and holes. Ordinary unquoted HTML field names keep the existing compacting behaviour and index bound.
+
+### Patch Changes
+
+- 1b1366d: Use the core `Path.isBlob` predicate in form serialisation, redaction and form-state readers, including runtimes without a global `Blob`.
+
+  Share one detached data snapshot between enhanced-form validation, change listeners and field tracking instead of snapshotting the whole form twice per edit.
+
+- Updated dependencies [119a01c]
+- Updated dependencies [1b1366d]
+  - @thomasfosterau/effect-forms@0.8.0
+
 ## 0.7.0
 
 ### Patch Changes
