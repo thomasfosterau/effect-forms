@@ -10,7 +10,7 @@ import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Str from "effect/String";
-import type { Path, State } from "@thomasfosterau/effect-forms";
+import { Path, type State } from "@thomasfosterau/effect-forms";
 
 /** Words in a field name that mark its value as a secret. */
 const SENSITIVE_WORDS: ReadonlyArray<string> = [
@@ -37,9 +37,6 @@ type FormRecord = { readonly [key: string]: Path.FormValue };
 const isList = (value: Path.FormValue): value is ReadonlyArray<Path.FormValue> =>
   Arr.isArray(value);
 
-const isBlob = (value: Path.FormValue): value is Blob =>
-  !P.isUndefined(globalThis.Blob) && value instanceof Blob;
-
 /** A plain object (not a class instance such as a `Date`): what the walk rebuilds. */
 const isPlainRecord = (value: Path.FormValue): value is FormRecord => {
   if (!P.isObject(value)) return false;
@@ -49,7 +46,7 @@ const isPlainRecord = (value: Path.FormValue): value is FormRecord => {
 
 /** `value` with every secret blanked; `None` for a file, which is dropped. */
 const redactValue = (value: Path.FormValue, sensitive: boolean): Option.Option<Path.FormValue> => {
-  if (isBlob(value)) return Option.none();
+  if (Path.isBlob(value)) return Option.none();
   if (isList(value)) {
     return Option.some(Arr.getSomes(Arr.map(value, (item) => redactValue(item, sensitive))));
   }

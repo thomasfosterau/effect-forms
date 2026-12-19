@@ -1538,45 +1538,18 @@ export class FormStore<
 
     this.#options.listeners?.onMount?.({ data: this.#detachedData() });
 
-    // Two independent watchers over `data`, both rooted so they get explicit
-    // teardown alongside the DOM listeners:
-    //  - the `onChange`-mode one re-validates (and maybe auto-submits) the
-    //    whole form, debounced by `mode.debounce`, and dispatches any
-    //    configured change listeners (independent of mode, so listeners fire
-    //    whichever mode the form validates in);
-    //  - the field-tracking one diffs against the last-seen snapshot and runs
-    //    per-field validators / clears superseded server errors for exactly
-    //    the paths that changed — independent of `mode.validation`, since a
-    //    field's own validators and the post-submit revalidate mode both
-    //    apply regardless of the whole-form trigger. Always on (not gated on
-    //    whether any validator is registered yet): `setFieldValidators` can
-    //    register one after mount (its documented use case — a field that
-    //    doesn't exist until an array item is appended), and a gate evaluated
-    //    only at mount time would silently never watch for it.
     const dispatchListeners = this.#buildDispatchListeners();
-    let stopWatching: Option.Option<() => void> = Option.none();
-    if (this.#mode.validation === "onChange" || Option.isSome(dispatchListeners)) {
-      let previous = this.#detachedData();
-      stopWatching = Option.some(
-        $effect.root(() => {
-          $effect(() => {
-            // Establish a deep dependency on the data tree.
-            const snapshot = this.#detachedData();
-            if (this.#mode.validation === "onChange" && (this.isTainted || this.isPosted)) {
-              this.#scheduleValidation();
-            }
-            if (Option.isSome(dispatchListeners)) {
-              dispatchChange(previous, snapshot, dispatchListeners.value);
-            }
-            previous = snapshot;
-          });
-        }),
-      );
-    }
-
-    const stopFieldWatching = $effect.root(() => {
+    let previous = this.#detachedData();
+    const stopWatching = $effect.root(() => {
       $effect(() => {
         const snapshot = this.#detachedData();
+        if (this.#mode.validation === "onChange" && (this.isTainted || this.isPosted)) {
+          this.#scheduleValidation();
+        }
+        if (Option.isSome(dispatchListeners)) {
+          dispatchChange(previous, snapshot, dispatchListeners.value);
+        }
+        previous = snapshot;
         const changed = taintedLeafPaths(computeTainted(this.#previousData, snapshot));
         this.#previousData = snapshot;
         Arr.forEach(changed, (path) => this.#onFieldChanged(path));
@@ -1588,8 +1561,7 @@ export class FormStore<
         node.removeEventListener("submit", handleSubmit);
         if (!P.isUndefined(globalThis.window))
           window.removeEventListener("beforeunload", beforeUnload);
-        if (Option.isSome(stopWatching)) stopWatching.value();
-        stopFieldWatching?.();
+        stopWatching();
         this.#clearValidateTimer();
         Arr.forEach(R.values(this.#listenerTimers), (timer) => clearTimeout(timer));
         this.#listenerTimers = {};

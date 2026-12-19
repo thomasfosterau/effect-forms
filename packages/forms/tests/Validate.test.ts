@@ -119,7 +119,9 @@ describe("runAsyncFieldValidator", () => {
         return Effect.succeed(value === "taken" ? "Taken" : undefined);
       };
 
-      const fiber = yield* runAsyncFieldValidator(validator, "taken", 300).pipe(Effect.forkChild);
+      const fiber = yield* runAsyncFieldValidator(validator, "taken", "300 millis").pipe(
+        Effect.forkChild,
+      );
 
       yield* TestClock.adjust("299 millis");
       expect(calls).toBe(0);
@@ -213,12 +215,12 @@ describe("resolveFieldTrigger", () => {
       onBlur,
       onChangeAsync,
       onBlurAsync,
-      asyncDebounceMs: 300,
+      asyncDebounce: "300 millis",
     });
     expect(resolved).toEqual({
       sync: Option.some(onChange),
       async: Option.some(onChangeAsync),
-      asyncDebounceMs: 300,
+      asyncDebounce: "300 millis",
     });
   });
 
@@ -228,12 +230,12 @@ describe("resolveFieldTrigger", () => {
       onBlur,
       onChangeAsync,
       onBlurAsync,
-      asyncDebounceMs: 300,
+      asyncDebounce: 300,
     });
     expect(resolved).toEqual({
       sync: Option.some(onBlur),
       async: Option.some(onBlurAsync),
-      asyncDebounceMs: 300,
+      asyncDebounce: 300,
     });
   });
 
@@ -241,7 +243,7 @@ describe("resolveFieldTrigger", () => {
     expect(resolveFieldTrigger("change")).toEqual({
       sync: Option.none(),
       async: Option.none(),
-      asyncDebounceMs: 0,
+      asyncDebounce: 0,
     });
   });
 
@@ -249,12 +251,12 @@ describe("resolveFieldTrigger", () => {
     expect(resolveFieldTrigger("change", { onChange })).toEqual({
       sync: Option.some(onChange),
       async: Option.none(),
-      asyncDebounceMs: 0,
+      asyncDebounce: 0,
     });
     expect(resolveFieldTrigger("blur", { onChange })).toEqual({
       sync: Option.none(),
       async: Option.none(),
-      asyncDebounceMs: 0,
+      asyncDebounce: 0,
     });
   });
 });
@@ -289,7 +291,7 @@ describe("on", () => {
     Effect.gen(function* () {
       const bound = on(root.key("username"), {
         onChangeAsync: (value) => Effect.succeed(value === "taken" ? "Taken" : undefined),
-        asyncDebounceMs: 10,
+        asyncDebounce: 10,
       });
       const run = bound.resolve("change", { ...data, username: "taken" });
       assert.isTrue(Option.isSome(run.async));

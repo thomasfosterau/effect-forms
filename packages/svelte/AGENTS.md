@@ -17,4 +17,4 @@ Svelte 5 runes bindings for the core. Read the root [AGENTS.md](../../AGENTS.md)
 
 ## Coverage
 
-`vite.config.ts` gates the pure modules at 80% (`test.coverage.thresholds`); the rune store is exercised by its own suite but excluded from the threshold.
+The root `vite.config.ts` gates the pure modules at 80% (`test.coverage.thresholds`); the rune store is exercised by its own suite but excluded from the threshold.
