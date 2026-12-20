@@ -9,7 +9,7 @@
 | `redactSensitive(state)` | The default `redact`: blanks password-like fields and drops posted files |
 | `fieldFromPointer(pointer)`                                | `/data/attributes/<field>…` → `Option<field>`                                                                        |
 | `pathFromPointer(pointer)` | `/data/attributes/<field>/…` → `Option<FormPath>` (the whole attribute path, integers as indices) |
-| `idempotentCreate(create, fetchExisting)`                  | A 409 on the caller's own client id resolves as success                                                              |
+| `idempotentCreate(create, fetchExisting, classify?)`       | A classified 409 on the caller's own client id resolves as success                                                   |
 | `CommandFailure.*`, `jsonapiFailure`                       | Classify a command failure into routed JSON:API errors or a root message                                             |
 | `enhanceForm(store)`                                       | Spreadable `<form>` props on `$app/forms` `enhance`                                                                  |
 | `formStateOf` / `issuesFor` / `rootIssuesOf` / `valueOf`   | Total readers over `PageProps["form"]`: `formStateOf` answers an `Option`, which the others take; `issuesFor` / `valueOf` take a field's `Focus`                                                                               |
@@ -33,7 +33,7 @@ A command is `(input, event) => Promise<O> | Effect<O, E>`. An Effect command mu
 - An `Error` with a numeric `status`, such as a transport's 413: its message goes to the root.
 - A `CommandRejected`: its `cause`, by the rules above.
 
-Anything else, and any defect in an Effect command, is unexpected. By default it is logged (`Effect.logError`) and becomes `fail(500, { message })` with the generic message `Request could not be completed`, so no driver, SQL or upstream error text reaches the browser. Pass `unrecognised: "throw"` to hand it to `handleError` instead, or `unrecognised: "expose-message"` to answer with the cause's own `Error` message, for commands whose errors are known to be safe to show. `classify` replaces the classifier; compose with `CommandFailure.jsonapiFailure` to extend it. `idempotent: { clientId, fetchExisting }` turns on the client-id retry.
+Anything else, and any defect in an Effect command, is unexpected. By default it is logged (`Effect.logError`) and becomes `fail(500, { message })` with the generic message `Request could not be completed`, so no driver, SQL or upstream error text reaches the browser. Pass `unrecognised: "throw"` to hand it to `handleError` instead, or `unrecognised: "expose-message"` to answer with the cause's own `Error` message, for commands whose errors are known to be safe to show. `classify` replaces the classifier; compose with `CommandFailure.jsonapiFailure` to extend it. `idempotent: { clientId, fetchExisting }` turns on the client-id retry, using the same classifier to recognise a 409. Standalone `idempotentCreate` accepts an optional third `classify` argument. Action-only routes can pass a classifier as `userFixableMessage(cause, fallback, classify)`; its default composes `jsonapiFailure` with the legacy `HttpError` 400 case, and only classified 400, 409 and 422 failures redirect with a message.
 
 ### Redaction
 

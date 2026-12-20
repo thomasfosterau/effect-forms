@@ -14,35 +14,47 @@ import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
-import { detailOf, jsonapiFailure } from "./CommandFailure.ts";
+import { type Classify, detailOf, jsonapiFailure, message } from "./CommandFailure.ts";
 
 /** The statuses whose failure the submitter can act on (the form layer's set). */
 const USER_FIXABLE_STATUSES: HashSet.HashSet<number> = HashSet.make(400, 409, 422);
 
+const defaultClassify =
+  (fallback: string): Classify =>
+  (cause) => {
+    if (
+      P.isObjectOrArray(cause) &&
+      P.isTagged(cause, "HttpError") &&
+      P.hasProperty(cause, "status") &&
+      cause.status === 400
+    ) {
+      return Option.some(
+        message(
+          400,
+          P.hasProperty(cause, "message") && P.isString(cause.message) ? cause.message : fallback,
+        ),
+      );
+    }
+    return jsonapiFailure(cause);
+  };
+
 /**
  * A user-fixable failure's message; `None` takes the hard-error path.
  *
- * - a `JsonapiError` / `ErrorResponse`-tagged cause at 400 / 409 / 422 → its
- *   first error object's `detail`, else `title`, else `fallback` (an
- *   `ErrorResponse` with no document → its own message);
- * - an `HttpError`-tagged 400 → its message (or `fallback`);
- * - anything else → `None`.
+ * The optional `classify` defaults to {@link jsonapiFailure} composed with the
+ * `HttpError`-tagged 400 case. A classified failure at 400 / 409 / 422 routes
+ * its first error object's `detail`, else `title`, else `fallback`; a failure
+ * with no error objects routes its own message. Anything else answers `None`.
  *
  * `Some("")` is a deliberate *present* answer: an error object carrying a
  * blank `detail` redirects with an empty parameter rather than escalating.
  */
-export const userFixableMessage = (cause: unknown, fallback: string): Option.Option<string> => {
-  if (!P.isObjectOrArray(cause)) return Option.none();
-  if (P.isTagged(cause, "HttpError")) {
-    if (!P.hasProperty(cause, "status") || cause.status !== 400) return Option.none();
-    return Option.some(
-      P.hasProperty(cause, "message") && P.isString(cause.message) ? cause.message : fallback,
-    );
-  }
-  if (!P.isTagged(cause, "JsonapiError") && !P.isTagged(cause, "ErrorResponse")) {
-    return Option.none();
-  }
-  return jsonapiFailure(cause).pipe(
+export const userFixableMessage = <E = unknown>(
+  cause: E,
+  fallback: string,
+  classify?: Classify<E>,
+): Option.Option<string> =>
+  (classify ?? defaultClassify(fallback))(cause).pipe(
     Option.filter((failure) => HashSet.has(USER_FIXABLE_STATUSES, failure.status)),
     Option.map((failure) =>
       P.isTagged(failure, "Routed")
@@ -53,7 +65,6 @@ export const userFixableMessage = (cause: unknown, fallback: string): Option.Opt
         : failure.message,
     ),
   );
-};
 
 /**
  * Append the failure's query parameters to a same-origin return target,

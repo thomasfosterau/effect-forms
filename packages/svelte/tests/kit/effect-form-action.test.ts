@@ -458,6 +458,29 @@ describe("runFormAction", () => {
     expect(result).toEqual({ _tag: "Redirect", status: 303, location: "/organisations/org-1" });
   });
 
+  it("re-fetches a custom typed conflict recognised by classify", async () => {
+    class OwnConflict extends Schema.TaggedError<OwnConflict, { readonly brand: unique symbol }>()(
+      "OwnConflict",
+      { message: Schema.String },
+    ) {}
+    const fetchExisting = vi.fn<(id: string) => Promise<string>>(async (id) => id);
+    const result = await runFormAction(
+      formWithClientId,
+      post({ id: "org-1", name: "Acme" }),
+      () => Effect.as(Effect.fail(new OwnConflict({ message: "Already created" })), "org-1"),
+      (id) => `/organisations/${id}`,
+      {
+        classify: (error) =>
+          error instanceof OwnConflict
+            ? Option.some(CommandFailure.message(409, error.message))
+            : CommandFailure.jsonapiFailure(error),
+        idempotent: { clientId: true, fetchExisting },
+      },
+    );
+    expect(fetchExisting).toHaveBeenCalledWith("org-1");
+    expect(result).toEqual({ _tag: "Redirect", status: 303, location: "/organisations/org-1" });
+  });
+
   it("surfaces the original 409 when the re-fetch can't confirm the retry (an unrelated conflict)", async () => {
     const fetchExisting = vi.fn<(id: string) => Promise<string>>(async () => {
       throw testFailure("not found");
