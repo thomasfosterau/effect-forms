@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect, it } from "vite-plus/test";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
@@ -70,18 +70,22 @@ const UpdateThing = Schema.Struct({
 
 const thing = plan(CreateThing, UpdateThing);
 const plansByKey = R.fromEntries(Arr.map(thing.fields, (field) => [field.key, field] as const));
-const field = (key: string): FieldPlan => Option.getOrThrow(R.get(plansByKey, key));
+const planField = (key: string): FieldPlan => {
+  const fieldPlan = R.get(plansByKey, key);
+  assert(Option.isSome(fieldPlan), `Missing field plan for ${key}`);
+  return fieldPlan.value;
+};
 const byKey = {
-  title: field("title"),
-  parentId: field("parentId"),
-  note: field("note"),
-  count: field("count"),
-  publishedOn: field("publishedOn"),
-  rows: field("rows"),
-  isPinned: field("isPinned"),
-  visibility: field("visibility"),
-  caption: field("caption"),
-  document: field("document"),
+  title: planField("title"),
+  parentId: planField("parentId"),
+  note: planField("note"),
+  count: planField("count"),
+  publishedOn: planField("publishedOn"),
+  rows: planField("rows"),
+  isPinned: planField("isPinned"),
+  visibility: planField("visibility"),
+  caption: planField("caption"),
+  document: planField("document"),
 };
 const isoString = (date: Date) => date.toISOString();
 

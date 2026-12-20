@@ -374,7 +374,7 @@ describe("runFormAction", () => {
     const started = new Promise<void>((resolve) => {
       resolveStarted = resolve;
     });
-    let commandSignal: AbortSignal | undefined;
+    let commandSignal!: AbortSignal;
     let abortObserved = false;
     const logs = captureLogs();
     const pending = runFormAction(
@@ -399,7 +399,7 @@ describe("runFormAction", () => {
     await started;
     controller.abort(reason);
     await expect(pending).rejects.toBe(reason);
-    expect(commandSignal?.aborted).toBe(true);
+    expect(commandSignal.aborted).toBe(true);
     expect(abortObserved).toBe(true);
     expect(logs).toEqual([]);
   });

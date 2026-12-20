@@ -94,7 +94,7 @@ describe("idempotentCreate", () => {
     const started = new Promise<void>((resolve) => {
       resolveStarted = resolve;
     });
-    let createSignal: AbortSignal | undefined;
+    let createSignal!: AbortSignal;
     let abortObserved = false;
     const create = idempotentCreate<Input, string>(
       (_input, signal) => {
@@ -117,7 +117,7 @@ describe("idempotentCreate", () => {
     await started;
     controller.abort(reason);
     await expect(pending).rejects.toBe(reason);
-    expect(createSignal?.aborted).toBe(true);
+    expect(createSignal.aborted).toBe(true);
     expect(abortObserved).toBe(true);
   });
 
@@ -128,7 +128,7 @@ describe("idempotentCreate", () => {
     const started = new Promise<void>((resolve) => {
       resolveStarted = resolve;
     });
-    let fetchSignal: AbortSignal | undefined;
+    let fetchSignal!: AbortSignal;
     let abortObserved = false;
     const create = idempotentCreate<Input, string>(
       async () => {
@@ -153,7 +153,7 @@ describe("idempotentCreate", () => {
     await started;
     controller.abort(reason);
     await expect(pending).rejects.toBe(reason);
-    expect(fetchSignal?.aborted).toBe(true);
+    expect(fetchSignal.aborted).toBe(true);
     expect(abortObserved).toBe(true);
   });
 });
