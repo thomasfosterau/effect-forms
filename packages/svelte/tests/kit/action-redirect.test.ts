@@ -4,7 +4,7 @@
  */
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
-import { userFixableMessage, withFailureParams } from "../../src/kit/index.ts";
+import { CommandFailure, userFixableMessage, withFailureParams } from "../../src/kit/index.ts";
 import { ErrorResponse } from "./fixtures.ts";
 
 describe("userFixableMessage", () => {
@@ -16,6 +16,18 @@ describe("userFixableMessage", () => {
 
   it("is None for an object with an unrecognised _tag", () => {
     expect(userFixableMessage({ _tag: "SomethingElse" }, "fallback")).toEqual(Option.none());
+  });
+
+  it("resolves a custom error through the supplied classifier", () => {
+    class RestoreConflict {
+      readonly _tag = "RestoreConflict" as const;
+      constructor(readonly detail: string) {}
+    }
+    const classify = (error: RestoreConflict) =>
+      Option.some(CommandFailure.routed(409, [{ detail: error.detail }]));
+    expect(
+      userFixableMessage(new RestoreConflict("Already restored"), "fallback", classify),
+    ).toEqual(Option.some("Already restored"));
   });
 
   it("is None for a JsonapiError at a status the form layer doesn't route", () => {

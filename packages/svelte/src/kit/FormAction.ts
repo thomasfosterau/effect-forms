@@ -89,12 +89,6 @@ const rethrow = <E>(cause: Cause.Cause<E>): never => {
 
 // ── Idempotent client-id create retry ──────────────────────────────────
 
-const isConflict = (cause: unknown): boolean =>
-  P.isObjectOrArray(cause) &&
-  P.hasProperty(cause, "status") &&
-  cause.status === 409 &&
-  (P.isTagged(cause, "JsonapiError") || P.isTagged(cause, "ErrorResponse"));
-
 /** A command input carrying the caller's own non-empty client-generated `id`. */
 const SubmittedId = Schema.Struct({ id: Schema.NonEmptyString });
 
@@ -105,13 +99,14 @@ const retryOwnConflict = <I, O, E, F>(
   create: Command<I, O, E>,
   fetchExisting: (id: string) => Promise<O> | Effect.Effect<O, F>,
   input: I,
+  classify: Classify<E | CommandRejected>,
 ): Effect.Effect<O, E | CommandRejected> =>
   toEffect(() => create(input)).pipe(
     Effect.catch((error) =>
       Option.match(
-        isConflict(error instanceof CommandRejected ? error.cause : error)
-          ? Option.map(decodeSubmittedId(input), ({ id }) => id)
-          : Option.none(),
+        Option.filter(classify(error), (failure) => failure.status === 409).pipe(
+          Option.flatMap(() => Option.map(decodeSubmittedId(input), ({ id }) => id)),
+        ),
         {
           onNone: () => Effect.fail(error),
           // The re-fetch failing rethrows the ORIGINAL conflict, not its own error.
@@ -126,12 +121,13 @@ const retryOwnConflict = <I, O, E, F>(
  * submitted `id` resolves as success instead of a form error — the
  * double-submit of a create whose id the client generated.
  *
- * On any 409 (a `JsonapiError` / `ErrorResponse`-tagged cause), re-fetches
- * `input.id` via `fetchExisting` and returns that. This is deliberately
- * unconditional on *why* the 409 fired: the re-fetch is the proof, not the
- * status. A 409 from an unrelated precondition never left a row at
- * `input.id`, so the re-fetch fails and the original conflict rethrows
- * unchanged. An input with no `id`, or any other failure, rethrows as is.
+ * On any classified 409, re-fetches `input.id` via `fetchExisting` and returns
+ * that. This is deliberately unconditional on *why* the 409 fired: the
+ * re-fetch is the proof, not the status. A 409 from an unrelated precondition
+ * never left a row at `input.id`, so the re-fetch fails and the original
+ * conflict rethrows unchanged. An input with no `id`, or any other failure,
+ * rethrows as is. The optional classifier defaults to {@link jsonapiFailure}
+ * and receives a rejection as a {@link CommandRejected}.
  *
  * `input.id` is read structurally rather than through a constraint on
  * `Input`: a constraint here would be used only contravariantly (as
@@ -141,10 +137,11 @@ const retryOwnConflict = <I, O, E, F>(
 export function idempotentCreate<Input, Output>(
   create: (input: Input) => Promise<Output>,
   fetchExisting: (id: string) => Promise<Output>,
+  classify: Classify<CommandRejected> = jsonapiFailure,
 ): (input: Input) => Promise<Output> {
   return async (input) => {
     const exit = await Effect.runPromiseExit(
-      retryOwnConflict<Input, Output, never, never>(create, fetchExisting, input),
+      retryOwnConflict<Input, Output, never, never>(create, fetchExisting, input, classify),
     );
     if (Exit.isSuccess(exit)) return exit.value;
     return rethrow(exit.cause);
@@ -296,7 +293,7 @@ export async function runFormAction<
       const idempotent = options.idempotent;
       const command =
         idempotent?.clientId === true
-          ? retryOwnConflict(run, idempotent.fetchExisting, state.data)
+          ? retryOwnConflict(run, idempotent.fetchExisting, state.data, classify)
           : toEffect(() => run(state.data));
       return Effect.matchCauseEffect(command, {
         onSuccess: (output) =>

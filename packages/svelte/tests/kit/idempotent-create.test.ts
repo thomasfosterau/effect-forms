@@ -1,6 +1,6 @@
 import * as Option from "effect/Option";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { idempotentCreate } from "../../src/kit/index.ts";
+import { CommandFailure, idempotentCreate } from "../../src/kit/index.ts";
 import { conflict409, ErrorResponse, JsonapiError, testFailure } from "./fixtures.ts";
 
 type Input = { readonly id?: string; readonly name: string };
@@ -30,6 +30,27 @@ describe("idempotentCreate", () => {
       async (id) => id,
     );
     await expect(create({ id: "a", name: "x" })).resolves.toBe("a");
+  });
+
+  it("re-fetches a custom conflict recognised by the supplied classifier", async () => {
+    class CustomConflict extends Error {
+      readonly _tag = "CustomConflict" as const;
+    }
+    const conflict = new CustomConflict("Already created");
+    const fetchExisting = vi.fn<(id: string) => Promise<string>>(async (id) => `existing-${id}`);
+    const classify: CommandFailure.Classify = (error) =>
+      error instanceof CommandFailure.CommandRejected && error.cause instanceof CustomConflict
+        ? Option.some(CommandFailure.message(409, error.cause.message))
+        : CommandFailure.jsonapiFailure(error);
+    const create = idempotentCreate<Input, string>(
+      async () => {
+        throw conflict;
+      },
+      fetchExisting,
+      classify,
+    );
+    await expect(create({ id: "a", name: "x" })).resolves.toBe("existing-a");
+    expect(fetchExisting).toHaveBeenCalledWith("a");
   });
 
   it("rethrows the ORIGINAL conflict when the re-fetch fails", async () => {
