@@ -362,7 +362,7 @@ function constraintFromChecks(outer: SchemaAST.AST, inner: SchemaAST.AST): Input
  */
 function homogeneousItem(ast: SchemaAST.Arrays): Option.Option<SchemaAST.AST> {
   if (ast.rest.length !== 1) return Option.none();
-  const [item] = ast.rest;
+  const item = Arr.getUnsafe(ast.rest, 0);
   return Arr.match(ast.elements, {
     onEmpty: () => Option.some(item),
     onNonEmpty: (elements) =>

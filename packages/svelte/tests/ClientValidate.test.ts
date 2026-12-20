@@ -14,8 +14,8 @@ describe("validateData", () => {
 
   it("returns the nested error tree for invalid data", () => {
     const errors = validateData(Signup, { name: "A", email: "x" });
-    expect(errors.name).toBeDefined();
-    expect(errors.email).toBeDefined();
+    expect(errors.name).toEqual(["Expected a value with a length of at least 2"]);
+    expect(errors.email).toEqual(["Expected a value with a length of at least 3"]);
   });
 });
 

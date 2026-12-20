@@ -1,11 +1,12 @@
 /** `runFormAction`, driven with a fake command rather than an API client. */
 import { Errors, Form, FormBuilder, State } from "@thomasfosterau/effect-forms";
 import * as Arr from "effect/Array";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { assert, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, assert, describe, expect, it, vi } from "vite-plus/test";
 import { CommandFailure, redactSensitive, runFormAction } from "../../src/kit/index.ts";
 import {
   ApiError,
@@ -15,6 +16,7 @@ import {
   post,
   testFailure,
 } from "./fixtures.ts";
+import { captureLogs, expectErrorLog, expectRejectedLog } from "./log-capture.ts";
 
 // A stand-in for an entity command schema: a single trimmed, required field.
 const Org = Schema.Struct({ name: Schema.Trim.check(Schema.isMinLength(1)) });
@@ -27,6 +29,8 @@ const OrgWithClientId = Schema.Struct({
   name: Schema.Trim.check(Schema.isMinLength(1)),
 });
 const formWithClientId = Form.make(OrgWithClientId, { defaults: { id: "", name: "" } });
+
+afterEach(() => vi.restoreAllMocks());
 
 describe("runFormAction", () => {
   it("redirects to the resource on a valid submission", async () => {
@@ -82,15 +86,17 @@ describe("runFormAction", () => {
     expect(result).toMatchObject({ _tag: "Failure" });
     assert(P.isTagged(result, "Failure"));
     expect(result.status).toBe(400);
-    expect(result.state.errors.name).toBeDefined();
+    expect(result.state.errors.name).toEqual(["Expected a value with a length of at least 1"]);
   });
 
   it("maps a thrown command into an Error result that hides its message", async () => {
+    const failure = testFailure('relation "organisation" violates constraint "org_name_key"');
+    const logs = captureLogs();
     const result = await runFormAction(
       form,
       post({ name: "Acme" }),
       async () => {
-        throw testFailure('relation "organisation" violates constraint "org_name_key"');
+        throw failure;
       },
       (id: string) => `/${id}`,
     );
@@ -99,6 +105,7 @@ describe("runFormAction", () => {
       status: 500,
       message: "Request could not be completed",
     });
+    expectRejectedLog(logs, failure);
   });
 
   it("exposes a thrown command's message under unrecognised: expose-message", async () => {
@@ -115,6 +122,7 @@ describe("runFormAction", () => {
   });
 
   it("maps a non-Error rejection into an Error result with the default message", async () => {
+    const logs = captureLogs();
     const result = await runFormAction(
       form,
       post({ name: "Acme" }),
@@ -126,6 +134,7 @@ describe("runFormAction", () => {
       status: 500,
       message: "Request could not be completed",
     });
+    expectRejectedLog(logs, "nope");
   });
 
   it("rethrows an unrecognised failure when asked to", async () => {
@@ -303,10 +312,12 @@ describe("runFormAction", () => {
   });
 
   it("maps a defect in an Effect command into an Error result", async () => {
+    const defect = testFailure("invariant broken");
+    const logs = captureLogs();
     const result = await runFormAction(
       form,
       post({ name: "Acme" }),
-      () => Effect.die(testFailure("invariant broken")),
+      () => Effect.die(defect),
       (id: string) => `/${id}`,
     );
     expect(result).toEqual({
@@ -314,6 +325,7 @@ describe("runFormAction", () => {
       status: 500,
       message: "Request could not be completed",
     });
+    expect(Cause.squash(expectErrorLog(logs))).toBe(defect);
   });
 
   it("rethrows an Effect command's defect as-is under unrecognised: throw", async () => {
@@ -323,6 +335,89 @@ describe("runFormAction", () => {
         unrecognised: "throw",
       }),
     ).rejects.toBe(defect);
+  });
+
+  it("interrupts an Effect command when the request aborts", async () => {
+    const controller = new AbortController();
+    const reason = new DOMException("Abandoned", "AbortError");
+    let resolveStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      resolveStarted = resolve;
+    });
+    let finalised = false;
+    const logs = captureLogs();
+    const pending = runFormAction(
+      form,
+      new Request(post({ name: "Acme" }), { signal: controller.signal }),
+      () =>
+        Effect.sync(resolveStarted).pipe(
+          Effect.flatMap(() => Effect.never),
+          Effect.ensuring(
+            Effect.sync(() => {
+              finalised = true;
+            }),
+          ),
+        ),
+      String,
+    );
+    await started;
+    controller.abort(reason);
+    await expect(pending).rejects.toBe(reason);
+    expect(finalised).toBe(true);
+    expect(logs).toEqual([]);
+  });
+
+  it("aborts a Promise command's signal when the request aborts", async () => {
+    const controller = new AbortController();
+    const reason = new DOMException("Abandoned", "AbortError");
+    let resolveStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      resolveStarted = resolve;
+    });
+    let commandSignal!: AbortSignal;
+    let abortObserved = false;
+    const logs = captureLogs();
+    const pending = runFormAction(
+      form,
+      new Request(post({ name: "Acme" }), { signal: controller.signal }),
+      (_input, signal) => {
+        commandSignal = signal;
+        return new Promise<string>((_resolve, reject) => {
+          resolveStarted();
+          signal.addEventListener(
+            "abort",
+            () => {
+              abortObserved = true;
+              reject(signal.reason);
+            },
+            { once: true },
+          );
+        });
+      },
+      String,
+    );
+    await started;
+    controller.abort(reason);
+    await expect(pending).rejects.toBe(reason);
+    expect(commandSignal.aborted).toBe(true);
+    expect(abortObserved).toBe(true);
+    expect(logs).toEqual([]);
+  });
+
+  it("does not run the command for an already-aborted request", async () => {
+    const controller = new AbortController();
+    const reason = new DOMException("Abandoned", "AbortError");
+    controller.abort(reason);
+    const command = vi.fn<(input: { readonly name: string }) => Promise<string>>(async () => "x");
+    await expect(
+      runFormAction(
+        form,
+        new Request(post({ name: "Acme" }), { signal: controller.signal }),
+        command,
+        String,
+      ),
+    ).rejects.toBe(reason);
+    expect(command).not.toHaveBeenCalled();
   });
 
   it("routes a synchronous throw like a rejection", async () => {
@@ -342,6 +437,7 @@ describe("runFormAction", () => {
   it("hands a classifier a rejection as a CommandRejected carrying the original cause", async () => {
     const rejection = testFailure("boom");
     const seen: Array<unknown> = [];
+    const logs = captureLogs();
     await runFormAction(
       form,
       post({ name: "Acme" }),
@@ -360,6 +456,7 @@ describe("runFormAction", () => {
     const [error] = seen;
     assert.instanceOf(error, CommandFailure.CommandRejected);
     expect(error.cause).toBe(rejection);
+    expectRejectedLog(logs, rejection);
   });
 
   it("hands a classifier an Effect command's typed failure as itself", async () => {
@@ -454,7 +551,7 @@ describe("runFormAction", () => {
       (id) => `/organisations/${id}`,
       { idempotent: { clientId: true, fetchExisting } },
     );
-    expect(fetchExisting).toHaveBeenCalledWith("org-1");
+    expect(fetchExisting).toHaveBeenCalledWith("org-1", expect.any(AbortSignal));
     expect(result).toEqual({ _tag: "Redirect", status: 303, location: "/organisations/org-1" });
   });
 
@@ -477,7 +574,7 @@ describe("runFormAction", () => {
         idempotent: { clientId: true, fetchExisting },
       },
     );
-    expect(fetchExisting).toHaveBeenCalledWith("org-1");
+    expect(fetchExisting).toHaveBeenCalledWith("org-1", expect.any(AbortSignal));
     expect(result).toEqual({ _tag: "Redirect", status: 303, location: "/organisations/org-1" });
   });
 
@@ -547,6 +644,40 @@ describe("runFormAction with a Form.fromBuilder form", () => {
     );
     expect(seen).toEqual([42]);
     expect(result).toEqual({ _tag: "Redirect", status: 303, location: "/people/person-1" });
+  });
+
+  it("interrupts an async refineEffect check when the request aborts", async () => {
+    const controller = new AbortController();
+    const reason = new DOMException("Abandoned", "AbortError");
+    let resolveStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      resolveStarted = resolve;
+    });
+    let finalised = false;
+    const refiningForm = Form.fromBuilder(
+      FormBuilder.empty.addField("age", Schema.FiniteFromString).refineEffect(() =>
+        Effect.sync(resolveStarted).pipe(
+          Effect.flatMap(() => Effect.never),
+          Effect.ensuring(
+            Effect.sync(() => {
+              finalised = true;
+            }),
+          ),
+        ),
+      ),
+    );
+    const command = vi.fn<(input: { readonly age: number }) => Promise<string>>(async () => "x");
+    const pending = runFormAction(
+      refiningForm,
+      new Request(post({ age: "42" }), { signal: controller.signal }),
+      command,
+      String,
+    );
+    await started;
+    controller.abort(reason);
+    await expect(pending).rejects.toBe(reason);
+    expect(finalised).toBe(true);
+    expect(command).not.toHaveBeenCalled();
   });
 
   it("answers an invalid submission with the posted values, never running the command", async () => {

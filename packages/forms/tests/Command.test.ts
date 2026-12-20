@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect, it } from "vite-plus/test";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
@@ -8,6 +8,7 @@ import type { ServiceFreeSchema } from "../src/Validate.ts";
 import {
   blankDefaults,
   createAdapter,
+  type FieldPlan,
   formInputFields,
   type FormInputField,
   jsonRowsFromField,
@@ -68,7 +69,24 @@ const UpdateThing = Schema.Struct({
 });
 
 const thing = plan(CreateThing, UpdateThing);
-const byKey = R.fromEntries(Arr.map(thing.fields, (field) => [field.key, field] as const));
+const plansByKey = R.fromEntries(Arr.map(thing.fields, (field) => [field.key, field] as const));
+const planField = (key: string): FieldPlan => {
+  const fieldPlan = R.get(plansByKey, key);
+  assert(Option.isSome(fieldPlan), `Missing field plan for ${key}`);
+  return fieldPlan.value;
+};
+const byKey = {
+  title: planField("title"),
+  parentId: planField("parentId"),
+  note: planField("note"),
+  count: planField("count"),
+  publishedOn: planField("publishedOn"),
+  rows: planField("rows"),
+  isPinned: planField("isPinned"),
+  visibility: planField("visibility"),
+  caption: planField("caption"),
+  document: planField("document"),
+};
 const isoString = (date: Date) => date.toISOString();
 
 describe("Command.plan", () => {
@@ -196,27 +214,39 @@ describe("Command.plan — OptionFrom* fields", () => {
   );
 
   it.each(cases)("classifies %s as %s", (_name, kind, field) => {
-    const fieldPlan = plan(Schema.Struct({ value: field }), Schema.Struct({ id: Uuid })).fields[0];
+    const fieldPlan = Arr.getUnsafe(
+      plan(Schema.Struct({ value: field }), Schema.Struct({ id: Uuid })).fields,
+      0,
+    );
     expect(fieldPlan.kind).toBe(kind);
   });
 
   it.each(inners)("matches the optional(NullOr(%s)) classification", (_name, inner) => {
-    const viaNullOr = plan(
-      Schema.Struct({ value: Schema.optional(Schema.NullOr(inner)) }),
-      Schema.Struct({ id: Uuid, value: Schema.optional(Schema.NullOr(inner)) }),
-    ).fields[0];
-    const viaOption = plan(
-      Schema.Struct({ value: Schema.optional(Schema.OptionFromNullOr(inner)) }),
-      Schema.Struct({ id: Uuid, value: Schema.optional(Schema.OptionFromNullOr(inner)) }),
-    ).fields[0];
+    const viaNullOr = Arr.getUnsafe(
+      plan(
+        Schema.Struct({ value: Schema.optional(Schema.NullOr(inner)) }),
+        Schema.Struct({ id: Uuid, value: Schema.optional(Schema.NullOr(inner)) }),
+      ).fields,
+      0,
+    );
+    const viaOption = Arr.getUnsafe(
+      plan(
+        Schema.Struct({ value: Schema.optional(Schema.OptionFromNullOr(inner)) }),
+        Schema.Struct({ id: Uuid, value: Schema.optional(Schema.OptionFromNullOr(inner)) }),
+      ).fields,
+      0,
+    );
     expect(viaOption).toEqual(viaNullOr);
   });
 
   it("reads enum options through the Option wrapper", () => {
-    const fieldPlan = plan(
-      Schema.Struct({ certainty: Schema.optional(Schema.OptionFromNullOr(Visibility)) }),
-      Schema.Struct({ id: Uuid }),
-    ).fields[0];
+    const fieldPlan = Arr.getUnsafe(
+      plan(
+        Schema.Struct({ certainty: Schema.optional(Schema.OptionFromNullOr(Visibility)) }),
+        Schema.Struct({ id: Uuid }),
+      ).fields,
+      0,
+    );
     expect(fieldPlan.options).toEqual(["public", "private", "unlisted"]);
   });
 

@@ -1,5 +1,8 @@
+import * as Arbitrary from "effect/Arbitrary";
 import * as Option from "effect/Option";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import * as Schema from "effect/Schema";
+import { it } from "@effect/vitest";
+import { afterEach, assert, describe, expect, vi } from "vite-plus/test";
 import {
   clearAll,
   fromString,
@@ -16,6 +19,16 @@ import {
   swapAt,
   toString,
 } from "../src/Path.ts";
+
+const index = Arbitrary.schema(Schema.Natural.check(Schema.isLessThan(100)));
+const paths = Arbitrary.array(
+  Arbitrary.schema(
+    Schema.Union([Schema.Literals(["author", "name", "tags", "value", "nested"]), Schema.Natural]),
+  ),
+  { maxLength: 5 },
+);
+const values = Arbitrary.schema(Schema.Union([Schema.String, Schema.Finite, Schema.Boolean]));
+const pathAndValue = Arbitrary.all({ path: paths, value: values });
 
 describe("Path.isBlob", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -73,6 +86,11 @@ describe("Path.setAt", () => {
   it("returns the value for the empty path", () => {
     expect(setAt({ a: 1 }, [], 42)).toBe(42);
   });
+
+  it.prop("getAt reads back the value written by setAt", [pathAndValue], ([{ path, value }]) => {
+    const original = { existing: "value" };
+    assert.deepStrictEqual<unknown>(getAt(setAt(original, path, value), path), value);
+  });
 });
 
 describe("Path.isUnder", () => {
@@ -91,6 +109,10 @@ describe("Path.toString / fromString", () => {
     expect(toString(["author", "name"])).toBe("author.name");
     expect(fromString("tags[0]")).toEqual(["tags", 0]);
     expect(fromString("author.name")).toEqual(["author", "name"]);
+  });
+
+  it.prop("fromString reverses toString for notation-safe paths", [paths], ([segments]) => {
+    assert.deepStrictEqual(fromString(toString(segments)), segments);
   });
 });
 
@@ -131,6 +153,19 @@ describe("Path index maps", () => {
     expect(map(1)).toEqual(Option.some(2));
     expect(map(3)).toEqual(Option.some(3));
   });
+
+  it.prop("swapAt is its own inverse", [index, index, index], ([a, b, i]) => {
+    const map = swapAt(a, b);
+    assert.deepStrictEqual(Option.flatMap(map(i), map), Option.some(i));
+  });
+
+  it.prop(
+    "moveAt reverses when the indices are swapped back",
+    [index, index, index],
+    ([from, to, i]) => {
+      assert.deepStrictEqual(Option.flatMap(moveAt(from, to)(i), moveAt(to, from)), Option.some(i));
+    },
+  );
 
   it("replaceAt drops only the replaced index", () => {
     const map = replaceAt(1);
