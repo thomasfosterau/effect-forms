@@ -41,6 +41,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaParser from "effect/SchemaParser";
 import { type Attachment, createAttachmentKey } from "svelte/attachments";
 import { validateData, validateField } from "./ClientValidate.ts";
+import { detachedData } from "./DetachedData.svelte.ts";
 import {
   computeDataApplication,
   type FormUpdate,
@@ -450,7 +451,7 @@ export class FormStore<
   /** The reactive form data — bind inputs to its fields. */
   data: A;
   /** The current status message, if any. */
-  message: Message | undefined = $state();
+  message: FormState<A, Message>["message"] = $state();
   /** Native input constraints derived server-side. */
   constraints: InputConstraints = $state({});
   /** Whether a submission is in flight. */
@@ -1309,21 +1310,9 @@ export class FormStore<
     return this.message === undefined ? state : State.withMessage(state, this.message);
   }
 
-  /**
-   * An independent deep copy of `data`, detached from the live `$state`
-   * proxy. `structuredClone` can't clone the proxy directly (Node's
-   * structured-clone algorithm rejects it); take a plain snapshot first, per
-   * Svelte's own guidance for this exact case.
-   */
+  /** An independent deep copy of `data`, detached from the live `$state` proxy. */
   #detachedData(): A {
-    // Svelte's `Snapshot<A>` cannot be related back to a generic `A`, and
-    // computing it through the recursive `FormValue` constraint never
-    // terminates, so the snapshot is typed one level deep (a leaf, or an object).
-    const snapshot = $state.snapshot<Path.FormLeaf | object>(this.data);
-    // SAFETY: `data` holds an `A`, and `$state.snapshot` of form data (plain,
-    // structured-cloneable values) is a deep copy of the same shape; this is
-    // the one point that claims `A` back.
-    return structuredClone(snapshot) as A;
+    return detachedData(this.data);
   }
 
   /** Restore from a {@link capture} snapshot (its merged tree becomes the server tree; the client tree clears). */
