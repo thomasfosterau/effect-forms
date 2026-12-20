@@ -1,5 +1,13 @@
 # @thomasfosterau/effect-forms-svelte
 
+## 0.8.1
+
+### Patch Changes
+
+- 418caf2: Route idempotent-create retries and action-only failure redirects through the configured command failure classifier.
+- 0766f53: Propagate request abort signals through form actions and idempotent commands so abandoned submissions interrupt validation and command fibers.
+- @thomasfosterau/effect-forms@0.8.1
+
 ## 0.8.0
 
 ### Minor Changes
