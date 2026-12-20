@@ -1,5 +1,11 @@
 # @thomasfosterau/effect-forms
 
+## 0.8.2
+
+### Patch Changes
+
+- 19458cf: Accept `@thomasfosterau/effect-ext` 0.4 through 0.13, and narrow the Svelte form store's lint overrides while preserving its public API.
+
 ## 0.8.1
 
 No changes in this release.
