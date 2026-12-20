@@ -8,7 +8,7 @@ Framework-neutral, **Effect-native** form validation and state: schema-driven va
 pnpm add @thomasfosterau/effect-forms @thomasfosterau/effect-ext effect
 ```
 
-`effect` and `@thomasfosterau/effect-ext` (`^0.1.0 || ^0.2.0 || ^0.3.0`) are peer dependencies; the package never bundles its own copy. `Coerce` and `Command` return effect-ext's `TriState`: import it as `import * as TriState from "@thomasfosterau/effect-ext/TriState"` (this package does not re-export it).
+`effect` and `@thomasfosterau/effect-ext` (`^0.1.0 || ^0.2.0 || ^0.3.0 || ^0.4.0 || ^0.5.0 || ^0.6.0 || ^0.7.0 || ^0.8.0 || ^0.9.0 || ^0.10.0 || ^0.11.0 || ^0.12.0 || ^0.13.0`) are peer dependencies; the package never bundles its own copy. `Coerce` and `Command` return effect-ext's `TriState`: import it as `import * as TriState from "@thomasfosterau/effect-ext/TriState"` (this package does not re-export it).
 
 ## Example
 

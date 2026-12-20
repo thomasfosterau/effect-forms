@@ -98,15 +98,17 @@ export default defineConfig({
       },
       // The store's default submit is an Effect `HttpClient` over
       // `FetchHttpClient.layer`, and `effect/http/*` is marked unstable.
-      // `message` mirrors the wire `FormState.message?` and is rendered
-      // directly in markup. `#detachedData` claims `A` back from
-      // `$state.snapshot`, whose `Snapshot<A>` can't be related to a generic
-      // `A` (`// SAFETY:` at the site).
       {
         files: ["packages/svelte/src/FormStore.svelte.ts"],
         rules: {
           "effecttsgo/unstable-api-usage": "off",
-          "effect/prefer-option-over-null": "off",
+        },
+      },
+      // `detachedData` claims `A` back from `$state.snapshot`, whose
+      // `Snapshot<A>` can't be related to a generic `A` (`// SAFETY:` at the site).
+      {
+        files: ["packages/svelte/src/DetachedData.svelte.ts"],
+        rules: {
           "typescript/no-unsafe-type-assertion": "off",
           "effect/casting-awareness": "off",
         },

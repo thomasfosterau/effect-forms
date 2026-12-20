@@ -22,13 +22,13 @@ catalog:
   "@sveltejs/vite-plugin-svelte": ^7.3.2
   # Type-only, for `/kit`'s `CommandFailure.ErrorObject`.
   "@thomasfosterau/effect-jsonapi": ^0.22.2
-  "@thomasfosterau/effect-ext": ^0.4.0
+  "@thomasfosterau/effect-ext": ^0.13.0
   "@types/node": ^26.6.11
   # Must equal vite-plus's `vitest` pin.
   "@vitest/coverage-istanbul": 5.1.1
   # TypeScript 7 (native, bin `tsc`), the type checker of record.
   "@typescript/native": "npm:typescript@7.0.2"
-  effect: 4.1.5
+  effect: 4.2.1
   # Loaded by oxlint as a JS plugin: only its script-level rules run there.
   eslint-plugin-svelte: 3.24.1
   fallow: 3.48.0
@@ -51,7 +51,7 @@ catalog:
 catalogs:
   peers:
     "@sveltejs/kit": ^3.0.0
-    "@thomasfosterau/effect-ext": ^0.1.0 || ^0.2.0 || ^0.3.0
+    "@thomasfosterau/effect-ext": ^0.1.0 || ^0.2.0 || ^0.3.0 || ^0.4.0 || ^0.5.0 || ^0.6.0 || ^0.7.0 || ^0.8.0 || ^0.9.0 || ^0.10.0 || ^0.11.0 || ^0.12.0 || ^0.13.0
     "@thomasfosterau/effect-jsonapi": ">=0.18.0"
     effect: ^4.0.0
     svelte: ^5.40.0
