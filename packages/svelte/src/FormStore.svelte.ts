@@ -987,7 +987,11 @@ export class FormStore<
     if (!inRange(indexA, length) || !inRange(indexB, length) || indexA === indexB) return;
     this.#writeArray(focus, (current) =>
       current.map((item, i) =>
-        i === indexA ? current[indexB] : i === indexB ? current[indexA] : item,
+        i === indexA
+          ? Arr.getUnsafe(current, indexB)
+          : i === indexB
+            ? Arr.getUnsafe(current, indexA)
+            : item,
       ),
     );
     this.#remapArrayIndices(focus.path, Path.swapAt(indexA, indexB));
@@ -1002,7 +1006,7 @@ export class FormStore<
     if (!inRange(from, length) || to < 0 || to >= length || from === to) return;
     this.#writeArray(focus, (current) => {
       const rest = current.filter((_, i) => i !== from);
-      return [...rest.slice(0, to), current[from], ...rest.slice(to)];
+      return [...rest.slice(0, to), Arr.getUnsafe(current, from), ...rest.slice(to)];
     });
     this.#remapArrayIndices(focus.path, Path.moveAt(from, to));
     this.#previousData = this.#detachedData();

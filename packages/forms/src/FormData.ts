@@ -138,9 +138,9 @@ function fieldTokens(name: string): Array<FieldToken> {
     },
   );
   const tokens = [...scanned.tokens, ...nonEmptyTokens(scanned.buffer)];
-  return tokens.length > 1 && tokens[0].value === "" && !tokens[0].quoted
-    ? tokens.slice(1)
-    : tokens;
+  if (tokens.length <= 1) return tokens;
+  const first = Arr.getUnsafe(tokens, 0);
+  return first.value === "" && !first.quoted ? tokens.slice(1) : tokens;
 }
 
 /**
@@ -266,7 +266,7 @@ const expectsRecord = (encoded: Option.Option<SchemaAST.AST>): boolean =>
 
 function finaliseSlot(slot: Slot, encoded: Option.Option<SchemaAST.AST>): FormBodyValue {
   if (slot instanceof Branch) return finaliseBranch(slot, encoded);
-  return slot.values.length === 1 ? slot.values[0] : [...slot.values];
+  return slot.values.length === 1 ? Arr.getUnsafe(slot.values, 0) : [...slot.values];
 }
 
 const byIndex = Order.mapInput(Order.Number, ([key]: readonly [string, Slot]) => Number(key));

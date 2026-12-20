@@ -6,9 +6,10 @@
 import { isRedirect } from "@sveltejs/kit";
 import { Form } from "@thomasfosterau/effect-forms";
 import * as Schema from "effect/Schema";
-import { assert, describe, expect, it } from "vite-plus/test";
+import { afterEach, assert, describe, expect, it, vi } from "vite-plus/test";
 import { formAction, runFormAction } from "../../src/kit/index.ts";
 import { post, requestEvent, testFailure } from "./fixtures.ts";
+import { captureLogs, expectRejectedLog } from "./log-capture.ts";
 
 // A stand-in entity command schema: one trimmed, required field.
 const Org = Schema.Struct({ name: Schema.Trim.check(Schema.isMinLength(1)) });
@@ -17,6 +18,8 @@ const form = Form.make(Org, { defaults: { name: "" } });
 // formAction reads `request` and hands the whole event to the command.
 const session = { signIn: async () => {} };
 const event = (body: Record<string, string>) => requestEvent(post(body), { session });
+
+afterEach(() => vi.restoreAllMocks());
 
 describe("formAction (derived SvelteKit page action)", () => {
   it("redirects (throws) to the resource on a valid submission", async () => {
@@ -57,15 +60,24 @@ describe("formAction (derived SvelteKit page action)", () => {
     );
     const result = await action(event({ name: "  " }));
     expect(ran).toBe(false); // command never runs on invalid input
-    expect(result).toMatchObject({ status: 400, data: { form: { isValid: false } } });
-    expect(result).toHaveProperty(["data", "form", "errors", "name"]);
+    expect(result).toMatchObject({
+      status: 400,
+      data: {
+        form: {
+          isValid: false,
+          errors: { name: ["Expected a value with a length of at least 1"] },
+        },
+      },
+    });
   });
 
   it("returns fail({ message }) when the command throws", async () => {
+    const failure = testFailure("boom");
+    const logs = captureLogs();
     const action = formAction(
       form,
       async () => {
-        throw testFailure("boom");
+        throw failure;
       },
       (id: string) => `/${id}`,
     );
@@ -74,6 +86,7 @@ describe("formAction (derived SvelteKit page action)", () => {
       status: 500,
       data: { message: "Request could not be completed" },
     });
+    expectRejectedLog(logs, failure);
   });
 });
 

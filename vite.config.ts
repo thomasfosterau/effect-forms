@@ -48,15 +48,6 @@ export default defineConfig({
       "vite-plus/prefer-vite-plus-imports": "error",
       ...svelteRecommended,
 
-      // @effect/tsgo preset rules the preset leaves at `warn`.
-      "effecttsgo/schema-class-missing-brand": "error",
-      "effecttsgo/schema-number": "error",
-      "effecttsgo/effect-succeed-with-void": "error",
-      "effecttsgo/unnecessary-typeof-type": "error",
-      "effecttsgo/unknown-in-effect-catch": "error",
-      "effecttsgo/prefer-typed-schema-decoder": "error",
-      "effecttsgo/unstable-api-usage": "error",
-
       "typescript/no-unsafe-type-assertion": "error",
       "effecttsgo/any-unknown-in-error-context": "error",
       "effecttsgo/unsafe-effect-type-assertion": "error",
@@ -153,6 +144,7 @@ export default defineConfig({
     options: {
       typeAware: true,
       typeCheck: true,
+      denyWarnings: true,
     },
     jsPlugins: [
       {

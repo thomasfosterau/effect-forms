@@ -54,25 +54,32 @@ export type ServiceFreeSchema = Validate.ServiceFreeSchema;
 /**
  * A command: a Promise-returning function or one returning an `Effect` with
  * no requirements (provide them first, e.g. through a `ManagedRuntime`)
- * that fails with `E`.
+ * that fails with `E`. The request's signal is passed through so Promise
+ * commands can abandon their own work.
  *
  * A Promise's rejection, or a synchronous throw, reaches the classifier as a
  * {@link CommandRejected} whose `cause` is the original value.
  */
-export type Command<I, O, E = never> = (input: I) => Promise<O> | Effect.Effect<O, E>;
+export type Command<I, O, E = never> = (
+  input: I,
+  signal: AbortSignal,
+) => Promise<O> | Effect.Effect<O, E>;
 
-const toEffect = <O, E>(
-  thunk: () => Promise<O> | Effect.Effect<O, E>,
+const toEffect = <I, O, E>(
+  input: I,
+  signal: AbortSignal,
+  run: Command<I, O, E>,
 ): Effect.Effect<O, E | CommandRejected> =>
-  // `Effect.try` makes a synchronous throw a rejection too; the command's own
-  // Effect (or its Promise, lifted) is then flattened in.
   Effect.flatten(
     Effect.try({
       try: (): Effect.Effect<O, E | CommandRejected> => {
-        const out = thunk();
+        const out = run(input, signal);
         return Effect.isEffect(out)
           ? out
-          : Effect.tryPromise({ try: () => out, catch: (cause) => new CommandRejected({ cause }) });
+          : Effect.tryPromise({
+              try: () => out,
+              catch: (cause) => new CommandRejected({ cause }),
+            });
       },
       catch: (cause) => new CommandRejected({ cause }),
     }),
@@ -97,11 +104,12 @@ const decodeSubmittedId = Schema.decodeUnknownOption(SubmittedId);
 
 const retryOwnConflict = <I, O, E, F>(
   create: Command<I, O, E>,
-  fetchExisting: (id: string) => Promise<O> | Effect.Effect<O, F>,
+  fetchExisting: (id: string, signal: AbortSignal) => Promise<O> | Effect.Effect<O, F>,
   input: I,
+  signal: AbortSignal,
   classify: Classify<E | CommandRejected>,
 ): Effect.Effect<O, E | CommandRejected> =>
-  toEffect(() => create(input)).pipe(
+  toEffect(input, signal, create).pipe(
     Effect.catch((error) =>
       Option.match(
         Option.filter(classify(error), (failure) => failure.status === 409).pipe(
@@ -110,7 +118,7 @@ const retryOwnConflict = <I, O, E, F>(
         {
           onNone: () => Effect.fail(error),
           // The re-fetch failing rethrows the ORIGINAL conflict, not its own error.
-          onSome: (id) => toEffect(() => fetchExisting(id)).pipe(Effect.mapError(() => error)),
+          onSome: (id) => toEffect(id, signal, fetchExisting).pipe(Effect.mapError(() => error)),
         },
       ),
     ),
@@ -127,7 +135,9 @@ const retryOwnConflict = <I, O, E, F>(
  * never left a row at `input.id`, so the re-fetch fails and the original
  * conflict rethrows unchanged. An input with no `id`, or any other failure,
  * rethrows as is. The optional classifier defaults to {@link jsonapiFailure}
- * and receives a rejection as a {@link CommandRejected}.
+ * and receives a rejection as a {@link CommandRejected}. The returned function
+ * accepts an optional signal, forwarded to `create`, `fetchExisting`, and the
+ * Effect runtime.
  *
  * `input.id` is read structurally rather than through a constraint on
  * `Input`: a constraint here would be used only contravariantly (as
@@ -135,15 +145,18 @@ const retryOwnConflict = <I, O, E, F>(
  * constraint instead of from the command's own input type.
  */
 export function idempotentCreate<Input, Output>(
-  create: (input: Input) => Promise<Output>,
-  fetchExisting: (id: string) => Promise<Output>,
+  create: (input: Input, signal: AbortSignal) => Promise<Output>,
+  fetchExisting: (id: string, signal: AbortSignal) => Promise<Output>,
   classify: Classify<CommandRejected> = jsonapiFailure,
-): (input: Input) => Promise<Output> {
-  return async (input) => {
+): (input: Input, signal?: AbortSignal) => Promise<Output> {
+  return async (input, signal = new AbortController().signal) => {
+    if (signal.aborted) throw signal.reason;
     const exit = await Effect.runPromiseExit(
-      retryOwnConflict<Input, Output, never, never>(create, fetchExisting, input, classify),
+      retryOwnConflict<Input, Output, never, never>(create, fetchExisting, input, signal, classify),
+      { signal },
     );
     if (Exit.isSuccess(exit)) return exit.value;
+    if (signal.aborted) throw signal.reason;
     return rethrow(exit.cause);
   };
 }
@@ -157,7 +170,7 @@ export function idempotentCreate<Input, Output>(
  */
 export interface IdempotentCreateOptions<O, F = never> {
   readonly clientId: boolean;
-  readonly fetchExisting: (id: string) => Promise<O> | Effect.Effect<O, F>;
+  readonly fetchExisting: (id: string, signal: AbortSignal) => Promise<O> | Effect.Effect<O, F>;
 }
 
 /**
@@ -264,6 +277,9 @@ const unrecognisedResult = <A, E>(
  * - an unrecognised one → an `Error` result at 500 (or a rethrow, per
  *   `options.unrecognised`).
  *
+ * Aborting `request` interrupts validation and the command, and rejects with
+ * `request.signal.reason` instead of producing an error result.
+ *
  * Posted values survive every failure, so the form re-renders what was typed.
  *
  * `locationFor` returns the redirect target as-is: `runFormAction` does not
@@ -284,6 +300,7 @@ export async function runFormAction<
   locationFor: (output: O, input: S["Type"]) => string,
   options: FormActionOptions<S["Type"] | Blank, O, E, F> = {},
 ): Promise<FormActionResult<S["Type"] | Blank>> {
+  if (request.signal.aborted) throw request.signal.reason;
   const redact = options.redact ?? redactSensitive;
   const classify = options.classify ?? jsonapiFailure;
   const program = Effect.flatMap(
@@ -293,15 +310,17 @@ export async function runFormAction<
       const idempotent = options.idempotent;
       const command =
         idempotent?.clientId === true
-          ? retryOwnConflict(run, idempotent.fetchExisting, state.data, classify)
-          : toEffect(() => run(state.data));
+          ? retryOwnConflict(run, idempotent.fetchExisting, state.data, request.signal, classify)
+          : toEffect(state.data, request.signal, run);
       return Effect.matchCauseEffect(command, {
         onSuccess: (output) =>
           Effect.sync(() => Result.redirect(locationFor(output, state.data), 303)),
         onFailure: (commandCause) =>
           Effect.suspend(() => {
-            // A typed failure is classified; a defect (or an interruption) is
-            // unrecognised by definition.
+            if (request.signal.aborted || Cause.hasInterruptsOnly(commandCause)) {
+              return Effect.failCause(commandCause);
+            }
+            // A typed failure is classified; a defect is unrecognised by definition.
             const failure = Option.flatMap(Cause.findErrorOption(commandCause), classify);
             return Option.match(failure, {
               onSome: (recognised) =>
@@ -320,8 +339,9 @@ export async function runFormAction<
   );
   // The Promise boundary: an unrecognised failure under `"throw"` (or a defect
   // anywhere above) rejects with the squashed cause, as a thrown value would.
-  const exit = await Effect.runPromiseExit(program);
+  const exit = await Effect.runPromiseExit(program, { signal: request.signal });
   if (Exit.isSuccess(exit)) return exit.value;
+  if (request.signal.aborted) throw request.signal.reason;
   return rethrow(exit.cause);
 }
 

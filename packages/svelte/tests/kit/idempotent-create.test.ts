@@ -19,7 +19,7 @@ describe("idempotentCreate", () => {
       throw conflict409();
     }, fetchExisting);
     await expect(create({ id: "a", name: "x" })).resolves.toBe("existing-a");
-    expect(fetchExisting).toHaveBeenCalledWith("a");
+    expect(fetchExisting).toHaveBeenCalledWith("a", expect.any(AbortSignal));
   });
 
   it("recognises effect-jsonapi's client-side ErrorResponse at 409 too", async () => {
@@ -50,7 +50,7 @@ describe("idempotentCreate", () => {
       classify,
     );
     await expect(create({ id: "a", name: "x" })).resolves.toBe("existing-a");
-    expect(fetchExisting).toHaveBeenCalledWith("a");
+    expect(fetchExisting).toHaveBeenCalledWith("a", expect.any(AbortSignal));
   });
 
   it("rethrows the ORIGINAL conflict when the re-fetch fails", async () => {
@@ -85,5 +85,75 @@ describe("idempotentCreate", () => {
     }, fetchExisting);
     await expect(create({ id: "a", name: "x" })).rejects.toBe(unprocessable);
     expect(fetchExisting).not.toHaveBeenCalled();
+  });
+
+  it("aborts the create Promise when the supplied signal aborts", async () => {
+    const controller = new AbortController();
+    const reason = new DOMException("Abandoned", "AbortError");
+    let resolveStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      resolveStarted = resolve;
+    });
+    let createSignal: AbortSignal | undefined;
+    let abortObserved = false;
+    const create = idempotentCreate<Input, string>(
+      (_input, signal) => {
+        createSignal = signal;
+        return new Promise<string>((_resolve, reject) => {
+          resolveStarted();
+          signal.addEventListener(
+            "abort",
+            () => {
+              abortObserved = true;
+              reject(signal.reason);
+            },
+            { once: true },
+          );
+        });
+      },
+      async (id) => id,
+    );
+    const pending = create({ id: "a", name: "x" }, controller.signal);
+    await started;
+    controller.abort(reason);
+    await expect(pending).rejects.toBe(reason);
+    expect(createSignal?.aborted).toBe(true);
+    expect(abortObserved).toBe(true);
+  });
+
+  it("aborts the re-fetch Promise when the supplied signal aborts", async () => {
+    const controller = new AbortController();
+    const reason = new DOMException("Abandoned", "AbortError");
+    let resolveStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      resolveStarted = resolve;
+    });
+    let fetchSignal: AbortSignal | undefined;
+    let abortObserved = false;
+    const create = idempotentCreate<Input, string>(
+      async () => {
+        throw conflict409();
+      },
+      (_id, signal) => {
+        fetchSignal = signal;
+        return new Promise<string>((_resolve, reject) => {
+          resolveStarted();
+          signal.addEventListener(
+            "abort",
+            () => {
+              abortObserved = true;
+              reject(signal.reason);
+            },
+            { once: true },
+          );
+        });
+      },
+    );
+    const pending = create({ id: "a", name: "x" }, controller.signal);
+    await started;
+    controller.abort(reason);
+    await expect(pending).rejects.toBe(reason);
+    expect(fetchSignal?.aborted).toBe(true);
+    expect(abortObserved).toBe(true);
   });
 });

@@ -1,5 +1,8 @@
+import * as Arbitrary from "effect/Arbitrary";
 import * as Option from "effect/Option";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import * as Schema from "effect/Schema";
+import { it } from "@effect/vitest";
+import { afterEach, describe, expect, vi } from "vite-plus/test";
 import {
   clearAll,
   fromString,
@@ -16,6 +19,16 @@ import {
   swapAt,
   toString,
 } from "../src/Path.ts";
+
+const index = Arbitrary.schema(Schema.Natural.check(Schema.isLessThan(100)));
+const path = Arbitrary.array(
+  Arbitrary.schema(
+    Schema.Union([Schema.Literals(["author", "name", "tags", "value", "nested"]), Schema.Natural]),
+  ),
+  { maxLength: 5 },
+);
+const value = Arbitrary.schema(Schema.Union([Schema.String, Schema.Finite, Schema.Boolean]));
+const pathAndValue = Arbitrary.all({ path, value });
 
 describe("Path.isBlob", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -73,6 +86,11 @@ describe("Path.setAt", () => {
   it("returns the value for the empty path", () => {
     expect(setAt({ a: 1 }, [], 42)).toBe(42);
   });
+
+  it.prop("getAt reads back the value written by setAt", [pathAndValue], ([{ path, value }]) => {
+    const original = { existing: "value" };
+    expect(getAt(setAt(original, path, value), path)).toEqual(value);
+  });
 });
 
 describe("Path.isUnder", () => {
@@ -91,6 +109,10 @@ describe("Path.toString / fromString", () => {
     expect(toString(["author", "name"])).toBe("author.name");
     expect(fromString("tags[0]")).toEqual(["tags", 0]);
     expect(fromString("author.name")).toEqual(["author", "name"]);
+  });
+
+  it.prop("fromString reverses toString for notation-safe paths", [path], ([segments]) => {
+    expect(fromString(toString(segments))).toEqual(segments);
   });
 });
 
@@ -131,6 +153,19 @@ describe("Path index maps", () => {
     expect(map(1)).toEqual(Option.some(2));
     expect(map(3)).toEqual(Option.some(3));
   });
+
+  it.prop("swapAt is its own inverse", [index, index, index], ([a, b, i]) => {
+    const map = swapAt(a, b);
+    expect(Option.flatMap(map(i), map)).toEqual(Option.some(i));
+  });
+
+  it.prop(
+    "moveAt reverses when the indices are swapped back",
+    [index, index, index],
+    ([from, to, i]) => {
+      expect(Option.flatMap(moveAt(from, to)(i), moveAt(to, from))).toEqual(Option.some(i));
+    },
+  );
 
   it("replaceAt drops only the replaced index", () => {
     const map = replaceAt(1);

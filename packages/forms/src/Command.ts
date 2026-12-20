@@ -187,7 +187,7 @@ function unwrapWrapperUnion(ast: SchemaAST.AST): SchemaAST.AST {
   if (!SchemaAST.isUnion(ast)) return ast;
   const real = Arr.filter(ast.types, (t) => !SchemaAST.isUndefined(t) && !SchemaAST.isNull(t));
   if (real.length !== 1 || real.length === ast.types.length) return ast;
-  return unwrapWrapperUnion(real[0]);
+  return unwrapWrapperUnion(Arr.getUnsafe(real, 0));
 }
 
 /**
@@ -326,7 +326,13 @@ export const plan = (create: StructLike, update: StructLike): CommandPlan => {
   const fields = Arr.map(keys, (key): FieldPlan => {
     const createField = createFields[key];
     const updateField = updateFields[key];
-    const { kind, options } = classify(key, createField ?? updateField);
+    const field = createField ?? updateField;
+    if (field === undefined) {
+      throw new UnclassifiableFieldError({
+        message: `Command.plan: field "${key}" has no create or update schema`,
+      });
+    }
+    const { kind, options } = classify(key, field);
     const fieldPlan: FieldPlan = {
       key,
       kind,
