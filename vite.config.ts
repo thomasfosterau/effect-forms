@@ -72,6 +72,29 @@ export default defineConfig({
       ],
     },
     overrides: [
+      {
+        files: ["scripts/verify-release-artifact.ts"],
+        rules: {
+          "effect/avoid-direct-json": "off",
+          "effect/avoid-native-fetch": "off",
+          "effect/avoid-native-object-helpers": "off",
+          "effect/avoid-node-imports": "off",
+          "effect/avoid-process-env": "off",
+          "effect/avoid-sync-fs": "off",
+          "effect/avoid-try-catch": "off",
+          "effect/avoid-untagged-errors": "off",
+          "effect/casting-awareness": "off",
+          "effect/imperative-loops": "off",
+          "effect/no-length-comparison": "off",
+          "effect/prefer-arr-match": "off",
+          "effect/prefer-option-over-null": "off",
+          "effect/use-command-executor-service": "off",
+          "effect/use-console-service": "off",
+          "effect/use-filesystem-service": "off",
+          "effect/use-path-service": "off",
+          "typescript/no-unsafe-type-assertion": "off",
+        },
+      },
       // `@effect/vitest` marks `it` / `layer` unstable.
       {
         files: ["**/tests/**"],
@@ -210,6 +233,10 @@ export default defineConfig({
           "@thomasfosterau/effect-forms#build",
           "@thomasfosterau/effect-forms-svelte#build",
         ],
+        cache: false,
+      },
+      "release:tag": {
+        command: "changeset git-tag",
         cache: false,
       },
       // What `release` would publish, without publishing or tagging.
