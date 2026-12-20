@@ -48,6 +48,6 @@
       }
     ]
   },
-  "include": ["vite.config.ts"],
+  "include": ["vite.config.ts", "scripts/verify-release-artifact.ts"],
   "exclude": ["node_modules", "**/dist"]
 }
