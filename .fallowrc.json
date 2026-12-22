@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
+  "supportEntry": ["alchemy.run.ts"],
   "entry": [
-    "alchemy.run.ts",
     "packages/forms/src/*.ts",
     "packages/svelte/src/index.ts",
     "packages/svelte/src/kit/index.ts",
