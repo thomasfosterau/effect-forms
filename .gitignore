@@ -31,3 +31,6 @@ dist/
 # guides live in the repo-root docs/.
 packages/*/docs/
 .vitest/
+
+# Alchemy's local cache (alchemy.run.ts).
+.alchemy/
