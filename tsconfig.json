@@ -49,6 +49,6 @@
       }
     ]
   },
-  "include": ["vite.config.ts", "scripts/verify-release-artifact.ts"],
+  "include": ["alchemy.run.ts", "vite.config.ts", "scripts/verify-release-artifact.ts"],
   "exclude": ["node_modules", "**/dist"]
 }
