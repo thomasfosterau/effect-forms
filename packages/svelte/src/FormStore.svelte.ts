@@ -74,6 +74,17 @@ import {
   type ValidityMessages,
   type ValidityReport,
 } from "./Validity.ts";
+import {
+  plainName,
+  type RemoteForm,
+  type RemoteInput,
+  remoteErrors,
+  remoteId,
+  remoteName,
+  type RemoteSubmission,
+  standardSchema,
+  withPosted,
+} from "./Remote.ts";
 import { dispatchChange, type FieldListener, type FormListeners } from "./Listeners.ts";
 import { computeTainted, isAnyTainted, isTaintedAt, type TaintedFields } from "./Tainted.ts";
 
@@ -87,6 +98,7 @@ type FormState<A, Message = unknown> = State.FormState<A, Message>;
 type InputConstraint = Constraints.InputConstraint;
 type InputConstraints = Constraints.InputConstraints;
 type LeafFormatter = Issues.LeafFormatter;
+export type { RemoteFields, RemoteForm, RemoteSubmission, RemoteWiring } from "./Remote.ts";
 /** How a form validates (and optionally auto-submits, and revalidates after a post) as the user types. */
 export type FormMode = Mode.FormMode;
 /** A field's sync / async validators — see {@link module:effect-forms/Validate}. */
@@ -179,6 +191,7 @@ export type FieldHost<A extends Path.FormValue> = Pick<
   | "statusAt"
   | "validityAt"
   | "handleBlur"
+  | "nameAt"
 > & {
   /** The form's id, which prefixes its field ids. */
   readonly id: string;
@@ -195,7 +208,7 @@ export type FieldHost<A extends Path.FormValue> = Pick<
 export class FieldHandle<A extends Path.FormValue, V> {
   readonly #store: FieldHost<A>;
   readonly #focus: Focus.Lens<A, V>;
-  /** The path in flat field-name notation — use as the input's `name` attribute. */
+  /** The `name` of an input that posts the field as text — see {@link FormStore.nameAt}. {@link FieldHandle.attrs} names one by its type. */
   readonly name: string;
   /** The input's `id`: the form's id and the field's path, the same on the server and in the browser. */
   readonly id: string;
@@ -206,7 +219,7 @@ export class FieldHandle<A extends Path.FormValue, V> {
   constructor(store: FieldHost<A>, focus: Focus.Lens<A, V>) {
     this.#store = store;
     this.#focus = focus;
-    this.name = Focus.name(focus);
+    this.name = store.nameAt(focus);
     this.id = Summary.fieldId(store.id, focus.path);
     this.errorsId = Summary.errorsId(store.id, focus.path);
   }
@@ -248,14 +261,14 @@ export class FieldHandle<A extends Path.FormValue, V> {
    * the spread.
    */
   attrs(type?: HTMLInputTypeAttribute): FieldAttributes {
+    const { type: derived, ...constraints } = this.constraints;
+    const inputType = type ?? derived;
     const attributes: Mutable<FieldAttributes> = {
       id: this.id,
-      name: this.name,
+      name: this.#store.nameAt(this.#focus, inputType),
       "aria-describedby": this.errorsId,
       onblur: this.handleBlur,
     };
-    const { type: derived, ...constraints } = this.constraints;
-    const inputType = type ?? derived;
     if (inputType !== undefined) attributes.type = inputType;
     if (Arr.isReadonlyArrayNonEmpty(this.visibleErrors)) attributes["aria-invalid"] = "true";
     // Constraints for some other input would make ticking the box compulsory.
@@ -428,6 +441,19 @@ export interface FormOptions<S extends Validate.ServiceFreeSchema, A, Message, R
   readonly steps?: Controller.StepValidation<R>;
   /** The action URL the form posts to (defaults to the current page's action). */
   readonly action?: string;
+  /**
+   * The SvelteKit remote form that takes the submission, or its `for(id)`
+   * instance: `remoteForm` from `/kit/RemoteForm` makes one from the builder.
+   * {@link FormStore.props} then posts to it, with and without JavaScript, and
+   * its issues become the store's {@link FormStore.serverErrors}. A post the
+   * schema refuses isn't sent. SvelteKit reads the inputs themselves, so each
+   * needs the name the store gives it ({@link FieldHandle.attrs}, or
+   * {@link FormStore.nameAt}).
+   *
+   * Unless one is given, the form's `id` comes from the remote form, so each
+   * `for(id)` instance has its own.
+   */
+  readonly remote?: RemoteForm;
   /** Reset `data` back to the initial values after a successful submit. */
   readonly resetForm?: boolean;
   /** Warn (via `beforeunload`) when navigating away with unsaved changes. */
@@ -623,6 +649,31 @@ interface ValiditySource {
   readonly errors: () => (control: Control) => Option.Option<string>;
 }
 
+/**
+ * `initial` as the form of `remote`: with the id of that, and what it refused
+ * where the page answers a post made without JavaScript.
+ */
+const boundTo = <A, Message>(
+  initial: FormState<A, Message>,
+  remote: Option.Option<RemoteForm>,
+): FormState<A, Message> =>
+  Option.match(remote, {
+    onNone: () => initial,
+    onSome: (form) => {
+      const state = initial.id === "default" ? { ...initial, id: remoteId(form) } : initial;
+      const errors = remoteErrors(form);
+      return Errors.hasErrors(errors)
+        ? {
+            ...state,
+            data: withPosted(state.data, form),
+            errors,
+            isPosted: true,
+            isValid: false,
+          }
+        : state;
+    },
+  });
+
 const hiddenInput = (name: string, value: string): HiddenInput => ({ type: "hidden", name, value });
 
 /** A reactive form, returned by {@link createForm}. */
@@ -672,6 +723,7 @@ export class FormStore<
 
   readonly id: string;
   readonly #options: StoreOptions<S, A, Message, R>;
+  readonly #remote: Option.Option<RemoteForm>;
   readonly #mode: Mode.ParsedMode;
   readonly #attachmentKey = createAttachmentKey();
   /** The runtime of `options.layer`, held by each run that uses its services. */
@@ -745,8 +797,8 @@ export class FormStore<
     Option.match(this.#step, {
       onNone: () => [],
       onSome: (id) => [
-        hiddenInput(Steps.fieldName, id),
-        ...Arr.map(this.#entriesElsewhere(), ([name, value]) => hiddenInput(name, value)),
+        hiddenInput(this.#inputName([Steps.fieldName]), id),
+        ...Arr.map(this.#entriesElsewhere(), ([name, value]) => this.#hiddenEntry(name, value)),
       ],
     }),
   );
@@ -789,11 +841,13 @@ export class FormStore<
   readonly hasChangedSinceSubmit: boolean = $derived(isAnyTainted(this.changedSinceSubmit));
 
   /**
-   * Hydrate a store from `initial`. `options.layer` provides the services
+   * Hydrate a store from `source`. `options.layer` provides the services
    * `R` its validators and refinements need; {@link createForm} supplies
    * `Layer.empty` when `R` is `never`.
    */
-  constructor(initial: FormState<A, Message>, options: StoreOptions<S, A, Message, R>) {
+  constructor(source: FormState<A, Message>, options: StoreOptions<S, A, Message, R>) {
+    this.#remote = Option.fromUndefinedOr(options.remote);
+    const initial = boundTo(source, this.#remote);
     const seed = structuredClone(initial.data);
     this.data = $state(structuredClone(initial.data));
     this.id = initial.id;
@@ -1025,7 +1079,10 @@ export class FormStore<
    * progressive-enhancement submit handler via a Svelte attachment.
    */
   get props(): FormProps {
-    const { action } = this.#options;
+    const action = Option.match(this.#remote, {
+      onNone: () => this.#options.action,
+      onSome: (remote) => remote.action,
+    });
     const props: Mutable<FormProps> = {
       method: "post",
       ...this.encoding,
@@ -1062,7 +1119,9 @@ export class FormStore<
     if (Option.isNone(form)) return false;
     if (focusOnError === false && scrollToError === false) return false;
     const movement = { focus: focusOnError !== false, scroll: scrollToError };
-    const field = firstInvalid(form.value, this.errorSummary);
+    const field = firstInvalid(form.value, this.errorSummary, ({ name }) =>
+      this.#inputName(Path.fromString(name)),
+    );
     const summary = summaryOf(form.value, this.summaryProps.id);
     const found =
       focusOnError === "summary"
@@ -1082,6 +1141,53 @@ export class FormStore<
   /** The path an {@link At} names. */
   #pathOf<V>(at: At<A, V>): FormPath {
     return resolveAt(at, this.root).path;
+  }
+
+  /**
+   * The `name` of an input of the field `at` names: its path in flat
+   * field-name notation. With {@link FormOptions.remote} it is the name
+   * SvelteKit reads the field from, which also says what an input of `type`
+   * posts: a number, or whether a checkbox is ticked.
+   */
+  nameAt<V>(at: At<A, V>, type?: HTMLInputTypeAttribute): string {
+    return this.#inputName(this.#pathOf(at), type);
+  }
+
+  /** {@link nameAt} at a runtime path. */
+  #inputName(path: FormPath, type?: HTMLInputTypeAttribute): string {
+    return Option.match(this.#remote, {
+      onNone: () => Path.toString(path),
+      onSome: (remote) => remoteName(remote, path, this.#posts(path, type)),
+    });
+  }
+
+  /** What an input of `type` posts for the field at `path`. */
+  #posts(path: FormPath, type?: HTMLInputTypeAttribute): RemoteInput {
+    const isList =
+      Arr.isArray(
+        getAt(
+          untrack(() => this.data),
+          path,
+        ),
+      ) || Constraints.constraintAt(this.constraints, path).multiple === true;
+    if (isList) return "select multiple";
+    if (type === "number") return "number";
+    return type === "checkbox" ? "checkbox" : "text";
+  }
+
+  /** The hidden input that posts the entry `name` of the form's body. */
+  #hiddenEntry(name: string, value: string): HiddenInput {
+    if (Option.isNone(this.#remote)) return hiddenInput(name, value);
+    const path = Path.fromString(name);
+    const held = getAt(this.data, path);
+    if (P.isBoolean(held))
+      return hiddenInput(this.#inputName(path, "checkbox"), held ? "on" : "off");
+    return hiddenInput(this.#inputName(path, P.isNumber(held) ? "number" : "text"), value);
+  }
+
+  /** The name of the field `control` is an input of. */
+  #fieldName({ name }: Control): string {
+    return Option.isSome(this.#remote) ? plainName(name) : name;
   }
 
   /** Whether the field `at` names (or anything beneath it) is tainted. */
@@ -1277,14 +1383,16 @@ export class FormStore<
     return (form) => {
       this.#attachValidity(form, options.report ?? "both", {
         form: () => Option.some(form),
-        controls: () => namedControls(form),
-        pathOf: ({ name }) => Path.fromString(name),
+        controls: () => namedControls(form, (control) => this.#fieldName(control)),
+        pathOf: (control) => Path.fromString(this.#fieldName(control)),
         errors: () => {
           const summary = this.errorSummary;
-          return ({ name }) =>
-            Arr.findFirst(summary, (entry) => entry.name === name).pipe(
+          return (control) => {
+            const name = this.#fieldName(control);
+            return Arr.findFirst(summary, (entry) => entry.name === name).pipe(
               Option.map((entry) => entry.message),
             );
+          };
         },
       });
     };
@@ -1633,6 +1741,7 @@ export class FormStore<
     node: HTMLFormElement,
     submitter: Option.Option<HTMLElement>,
     isAutoSubmit: boolean,
+    remote: Option.Option<RemoteSubmission> = this.#remote,
   ): Promise<void> {
     if (!this.isLastStep) {
       await this.next(node);
@@ -1664,7 +1773,7 @@ export class FormStore<
     }
 
     const send = Option.match(resolved, {
-      onNone: () => this.#send(formData, node),
+      onNone: () => this.#send(formData, node, remote),
       onSome: (result) => Effect.succeed(result),
     });
     this.#dispatch(Controller.adopt(this.#handOver()));
@@ -1687,13 +1796,14 @@ export class FormStore<
 
   /**
    * The submission's result, from the first of these the options supply:
-   * `handler` (the data, in JS), `submit` (the body, to the action), or the
-   * default `HttpClient` POST. A throw or rejection fails the Effect with a
-   * {@link SubmissionFailed}.
+   * `handler` (the data, in JS), `submit` (the body, to the action), `remote`
+   * (the form element, through SvelteKit), or the default `HttpClient` POST. A
+   * throw or rejection fails the Effect with a {@link SubmissionFailed}.
    */
   #send(
     formData: FormData,
     node: HTMLFormElement,
+    remote: Option.Option<RemoteSubmission>,
   ): Effect.Effect<FormActionResult<A, Message>, SubmissionFailed, HttpClient.HttpClient> {
     const { handler, submit } = this.#options;
     if (handler) {
@@ -1706,22 +1816,127 @@ export class FormStore<
         catch: submissionFailed,
       });
     }
-    return defaultSubmit(formData, action);
+    return Option.match(remote, {
+      onNone: () => defaultSubmit<A, Message>(formData, action),
+      onSome: (submission) => this.#sendRemote(submission),
+    });
+  }
+
+  /**
+   * Submit through SvelteKit. It says only whether the server accepted the
+   * form, so an accepted one is what was sent, and a refused one keeps the
+   * data as it now stands, under the remote form's issues.
+   */
+  #sendRemote(
+    submission: RemoteSubmission,
+  ): Effect.Effect<FormActionResult<A, Message>, SubmissionFailed> {
+    const sent = this.#handOver();
+    return Effect.map(
+      Effect.tryPromise({ try: () => submission.submit(), catch: submissionFailed }),
+      (isAccepted) =>
+        isAccepted
+          ? Result.success(State.make<A, Message>(sent, { id: this.id, isPosted: true }))
+          : Result.failure(this.#refusedState(this.#remoteErrors()), 400),
+    );
+  }
+
+  #remoteErrors(): FormErrors {
+    return Option.match(this.#remote, { onNone: () => noErrors, onSome: remoteErrors });
+  }
+
+  /** The form as it stands, refused with `errors`. */
+  #refusedState(errors: FormErrors): FormState<A, Message> {
+    return State.invalid<A, Message>(this.#handOver(), { id: this.id, errors, isPosted: true });
+  }
+
+  /**
+   * Let SvelteKit's own handler of `remote` submit `node`, with the store's
+   * submission around it. A step before the last is the store's to handle.
+   */
+  #attachRemote(node: HTMLFormElement, remote: RemoteForm): () => void {
+    let submitter: Option.Option<HTMLElement> = Option.none();
+    let isSubmitting = false;
+    const beforeSubmit = (event: SubmitEvent): void => {
+      if (!this.isLastStep) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        void this.next(node);
+        return;
+      }
+      submitter = Option.fromNullishOr(event.submitter);
+      isSubmitting = true;
+    };
+    // SvelteKit validates a submission before its listener returns, and any
+    // other time only when the app asks it to.
+    const afterSubmit = (): void => {
+      isSubmitting = false;
+    };
+    const { schema, validationFormat } = this.#options;
+    if (schema !== undefined) {
+      remote.preflight(
+        standardSchema(schema, validationFormat, (result) => {
+          if (isSubmitting && !result.isValid) void this.#refuse(node, result.errors);
+        }),
+      );
+    }
+    node.addEventListener("submit", beforeSubmit);
+    const wiring = remote.enhance((submission) => this.#submitRemote(node, submitter, submission));
+    const detach = Arr.map(Object.getOwnPropertySymbols(wiring), (key) => wiring[key]?.(node));
+    node.addEventListener("submit", afterSubmit);
+    // SvelteKit warns in development of issues nothing has read.
+    const stopReading = $effect.root(() => {
+      $effect(() => void remote.fields.allIssues());
+    });
+    return () => {
+      stopReading();
+      node.removeEventListener("submit", beforeSubmit);
+      node.removeEventListener("submit", afterSubmit);
+      Arr.forEach(detach, (run) => run?.());
+    };
+  }
+
+  /** Run a submission SvelteKit has let through, leaving it a failure `onError` isn't there to report. */
+  async #submitRemote(
+    node: HTMLFormElement,
+    submitter: Option.Option<HTMLElement>,
+    submission: RemoteSubmission,
+  ): Promise<void> {
+    const sent: Array<Promise<boolean>> = [];
+    const submit = (): Promise<boolean> => {
+      const sending = submission.submit();
+      sent.push(sending);
+      return sending;
+    };
+    await this.#runSubmit(node, submitter, false, Option.some({ submit }));
+    if (this.#options.onError === undefined) await Promise.all(sent);
+  }
+
+  /** Show why SvelteKit won't send the form: `errors` are the schema's, of what its inputs hold. */
+  async #refuse(node: HTMLFormElement, errors: FormErrors): Promise<void> {
+    this.validate();
+    this.#dispatch(
+      // The data is fine where an input is missing, or posts something else.
+      Errors.hasErrors(this.#clientErrors)
+        ? Controller.refuse
+        : Controller.hydrate(this.#refusedState(errors)),
+    );
+    await this.#focusSubmitErrors(node, false);
   }
 
   /**
    * Progressive-enhancement form action. Use as `<form use:form.enhance>` (or
    * spread {@link FormStore.props}). Intercepts submit, runs the `onSubmit`
    * handler, then sends the body and applies the result. Without JavaScript the
-   * form posts normally.
+   * form posts normally. A form with {@link FormOptions.remote} needs {@link
+   * FormStore.props} instead, for its action.
    */
   enhance = (node: HTMLFormElement) => {
     this.#ensureEnctype(node);
-    const handleSubmit = (event: SubmitEvent): void => {
-      event.preventDefault();
-      void this.#runSubmit(node, Option.fromNullishOr(event.submitter), false);
-    };
-    node.addEventListener("submit", handleSubmit);
+    const stopSubmitting = Option.match(this.#remote, {
+      onNone: () => this.#attachSubmit(node),
+      // SvelteKit's attachment starts afresh each time it runs.
+      onSome: (remote) => untrack(() => this.#attachRemote(node, remote)),
+    });
 
     const beforeUnload = (event: BeforeUnloadEvent): void => {
       if (this.#options.taintedMessage && this.isTainted) event.preventDefault();
@@ -1754,7 +1969,7 @@ export class FormStore<
 
     return {
       destroy: () => {
-        node.removeEventListener("submit", handleSubmit);
+        stopSubmitting();
         if (!P.isUndefined(globalThis.window))
           window.removeEventListener("beforeunload", beforeUnload);
         stopWatching();
@@ -1765,6 +1980,15 @@ export class FormStore<
       },
     };
   };
+
+  #attachSubmit(node: HTMLFormElement): () => void {
+    const handleSubmit = (event: SubmitEvent): void => {
+      event.preventDefault();
+      void this.#runSubmit(node, Option.fromNullishOr(event.submitter), false);
+    };
+    node.addEventListener("submit", handleSubmit);
+    return () => node.removeEventListener("submit", handleSubmit);
+  }
 
   /** Give a form with file inputs the {@link encoding} it needs without JavaScript, or say that it has another. */
   #ensureEnctype(node: HTMLFormElement): void {

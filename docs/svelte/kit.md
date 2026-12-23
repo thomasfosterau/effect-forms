@@ -1,8 +1,8 @@
 # /kit
 
-`@thomasfosterau/effect-forms-svelte/kit` holds the SvelteKit form-action glue: the derived page action, the JSON:API error routing, the idempotent create retry, the `$app/forms` enhance, the `PageProps["form"]` readers, and failure routing for action-only routes. The root entry (`@thomasfosterau/effect-forms-svelte`) stays framework-neutral Svelte; only `/kit` imports `@sveltejs/kit` and `$app/forms`.
+`@thomasfosterau/effect-forms-svelte/kit` holds the SvelteKit form-action glue: the derived page action, the JSON:API error routing, the idempotent create retry, the `$app/forms` enhance, the `PageProps["form"]` readers, and failure routing for action-only routes. The root entry (`@thomasfosterau/effect-forms-svelte`) stays framework-neutral Svelte; only `/kit` imports `@sveltejs/kit` and `$app/*`.
 
-Each module is a namespace of `/kit`, and importable on its own from `/kit/<Module>`. `formAction` is also exported from `/kit` by itself.
+Each module is a namespace of `/kit`, and importable on its own from `/kit/<Module>`. `formAction` is also exported from `/kit` by itself. `RemoteForm` is importable only from `/kit/RemoteForm`: it needs `$app/server`, which can't load in the browser.
 
 | Module | Member | What it does |
 | --- | --- | --- |
@@ -15,13 +15,14 @@ Each module is a namespace of `/kit`, and importable on its own from `/kit/<Modu
 | `Redact` | `redactSensitive(state)` | The default `redact`: blanks password-like fields and drops posted files |
 | `Enhance` | `enhanceForm(store)` | Spreadable `<form>` props on `$app/forms` `enhance` |
 | `FormStateReaders` | `formStateOf` / `issuesFor` / `rootIssuesOf` / `valueOf` | Total readers over `PageProps["form"]`: `formStateOf` answers an `Option`, which the others take; `issuesFor` / `valueOf` take a field's `Focus` |
+| `RemoteForm` | `remoteForm(builder, run, options?)` | A SvelteKit remote form over a builder: see [Remote forms](#remote-forms) |
 | `ActionRedirect` | `userFixableMessage` / `withFailureParams` | Redirect-with-query failure routing for routes that have no page |
 
 ### Peers
 
 - `@thomasfosterau/effect-ext` (`^0.1.0 || ^0.2.0 || ^0.3.0 || ^0.4.0 || ^0.5.0 || ^0.6.0 || ^0.7.0 || ^0.8.0 || ^0.9.0 || ^0.10.0 || ^0.11.0 || ^0.12.0 || ^0.13.0`) is a **required** peer: `defineEntityForm`'s `adaptOverrides` return its `TriState` (`Command.AdaptOverrides`). Import it from `@thomasfosterau/effect-ext/TriState`.
 - `@sveltejs/kit` (`^3.0.0`) is an **optional** peer of the package and **required** by `/kit`. SvelteKit 2 is not supported. The repository's tests run against the SvelteKit version pinned in its `pnpm-workspace.yaml`.
-- `$app/forms` is a SvelteKit virtual module, not a dependency. It resolves because SvelteKit compiles this package (its `exports` carry the `svelte` condition), so `/kit` only works inside a SvelteKit build.
+- `$app/forms` and `$app/server` are SvelteKit virtual modules, not dependencies. They resolve because SvelteKit compiles this package (its `exports` carry the `svelte` condition), so `/kit` only works inside a SvelteKit build.
 - `@thomasfosterau/effect-jsonapi` (`>=0.18.0`) is an **optional** peer used **for its types only**. `CommandFailure.ErrorObject` is `Document.ErrorObject`. At runtime a failure is recognised by its `_tag`, so an application's own `JsonapiError` with the same shape is recognised too.
 
 ### Commands and failures
@@ -65,6 +66,68 @@ With JavaScript, `enhanceForm` changes step in the browser and posts only the la
 `redact` applies to every step's answer, so without JavaScript a password typed in an earlier step is blank by the last. Ask for passwords in the last step.
 
 The runnable copy is [`packages/svelte/tests/kit/examples/Join.svelte`](https://github.com/thomasfosterau/effect-forms/blob/trunk/packages/svelte/tests/kit/examples/Join.svelte) and its action, [`join.page.server.ts`](https://github.com/thomasfosterau/effect-forms/blob/trunk/packages/svelte/tests/kit/examples/join.page.server.ts).
+
+### Remote forms
+
+[Remote forms](https://svelte.dev/docs/kit/remote-functions#form) are SvelteKit's alternative to form actions, behind the `experimental.remoteFunctions` option of its Vite plugin. `remoteForm` makes one from a `FormBuilder` and a command, and the store's `remote` option submits to it:
+
+```ts
+// src/routes/posts/posts.remote.ts
+import { redirect } from "@sveltejs/kit";
+import { remoteForm } from "@thomasfosterau/effect-forms-svelte/kit/RemoteForm";
+import { posts } from "#lib/server/posts";
+import { post } from "./post";
+
+export const createPost = remoteForm(post, async (values) => {
+  await posts.create(values);
+  redirect(303, "/posts");
+});
+```
+
+```svelte
+<script lang="ts">
+  import { createForm } from "@thomasfosterau/effect-forms-svelte";
+  import { post } from "./post";
+  import { createPost } from "./posts.remote";
+
+  const form = createForm(post, {
+    remote: createPost,
+    defaults: { title: "", isDraft: false },
+  });
+  const title = form.field((o) => o.key("title"));
+  const isDraft = form.field((o) => o.key("isDraft"));
+</script>
+
+<form {...form.props}>
+  <input {...title.attrs("text")} bind:value={title.value} />
+  <p id={title.errorsId}>{title.visibleErrors.join()}</p>
+  <input {...isDraft.attrs()} type="checkbox" bind:checked={isDraft.value} />
+  <button>Save</button>
+</form>
+```
+
+- **Builder.** The page and the remote module take the same builder. The browser never sees the remote form's schema, so the store can't get it from `createPost`. A refinement only the server can run goes on the remote module's copy: `remoteForm(post.refineEffect(...), run)`.
+- **Names.** SvelteKit reads the inputs itself, and requires its own names for them. `field.attrs(type)` gives the right one for that type of input. Where you can't spread it, use `form.nameAt(focus, type)`.
+- **Checks.** A form the schema refuses isn't sent. Otherwise the server decodes the post, runs the builder's `refineEffect` refinements and then the command. The issues of each reach the store's `serverErrors`, array items included. `onSubmit` runs only for a form the schema accepts, and what it changes in `formData` isn't sent. The refinements run only for a submission, not for SvelteKit's own `validate()`.
+- **Failures.** `classify` recognises a command failure as `formAction`'s does, and reports it on the form. SvelteKit's `error`, `redirect` and `invalid` work as usual. Anything else is thrown for `handleError`, or passed to `translateError`. The page shows it as SvelteKit does, on the nearest error page, unless the store has an `onError`.
+- **After success.** SvelteKit follows a redirect, or reruns the page's `load` functions. The store then takes what was sent as saved. It isn't cleared, as SvelteKit's own handler would: call `form.reset()` in `onUpdated` for that. The command's output is `createPost.result`.
+- **Several on a page.** Give each store its own instance, `remote: createPost.for(row.id)`. The form's `id` comes from it.
+
+#### Services
+
+A command or refinement that needs services takes a `runtime`. It has the shape of `effect-sveltekit`'s `RequestRuntimeProvider`, so that one works as it is, with `SvelteKit.translate` for `translateError`. For a `ManagedRuntime` of your own:
+
+```ts
+export const createPost = remoteForm(post, (values) => Posts.create(values), {
+  runtime: { run: () => appRuntime },
+});
+```
+
+#### Without JavaScript
+
+The form posts to the page, which shows the messages and what was typed. SvelteKit sends back every field except one whose name starts with an underscore, so **name a password field `_password`**. `formAction`'s `redact` has no equivalent here. A form with [steps](#multi-step-forms) needs JavaScript over a remote form; use `formAction` where it must work without.
+
+The runnable copy is [`Post.svelte`](https://github.com/thomasfosterau/effect-forms/blob/trunk/packages/svelte/tests/kit/examples/Post.svelte) and its [`posts.remote.ts`](https://github.com/thomasfosterau/effect-forms/blob/trunk/packages/svelte/tests/kit/examples/posts.remote.ts).
 
 ### Worked example: a login action
 

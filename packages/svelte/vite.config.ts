@@ -50,7 +50,9 @@ export default defineConfig(({ mode }) => ({
       "src/kit/*.ts",
       "!src/DetachedData.svelte.ts",
       "!src/ErrorFocus.ts",
+      "!src/Remote.ts",
       "!src/Validity.ts",
+      "!src/kit/RunCommand.ts",
     ],
     // SvelteKit's virtual modules resolve only inside the consumer's
     // SvelteKit build; they are never bundled or resolved here.
@@ -71,7 +73,7 @@ export default defineConfig(({ mode }) => ({
   // Compiles the runes in `FormStore.svelte.ts` for its tests.
   plugins: [svelte()],
 
-  // `$app/forms` is a SvelteKit virtual: tests resolve it to a stub.
+  // `$app/*` are SvelteKit virtuals: tests resolve them to stubs.
   resolve: {
     // Under Vitest, use Svelte's client runtime: the server build never runs
     // `$effect`.
@@ -79,10 +81,14 @@ export default defineConfig(({ mode }) => ({
     alias: {
       "@thomasfosterau/effect-forms-svelte/kit": `${import.meta.dirname}/src/kit/index.ts`,
       "$app/forms": `${import.meta.dirname}/tests/kit/app-forms.stub.ts`,
+      "$app/server": `${import.meta.dirname}/tests/kit/app-server.stub.ts`,
     },
   },
 
   test: {
     include: ["tests/**/*.test.ts"],
+    // `app-server.stub.ts` runs SvelteKit's own remote forms, whose browser half
+    // holds runes and imports modules only a SvelteKit build can resolve.
+    server: { deps: { inline: [/@sveltejs\/kit/] } },
   },
 }));

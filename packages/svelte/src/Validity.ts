@@ -46,11 +46,18 @@ export const isControl = (element: Element): element is Control =>
   element instanceof HTMLSelectElement ||
   element instanceof HTMLTextAreaElement;
 
-/** The controls of `form` that name one field (`tags[]`, which names no one item, is left out). */
-export const namedControls = (form: HTMLFormElement): ReadonlyArray<Control> =>
-  Arr.filter(Arr.fromIterable(form.elements), isControl).filter(
-    ({ name }) => name !== "" && !name.endsWith("[]"),
-  );
+/**
+ * The controls of `form` that name one field (`tags[]`, which names no one
+ * item, is left out). `nameOf` reads a control's field name.
+ */
+export const namedControls = (
+  form: HTMLFormElement,
+  nameOf: (control: Control) => string,
+): ReadonlyArray<Control> =>
+  Arr.filter(Arr.fromIterable(form.elements), isControl).filter((control) => {
+    const name = nameOf(control);
+    return name !== "" && !name.endsWith("[]");
+  });
 
 /** What the browser finds wrong with `control`, of the things a schema can't see or would word worse. */
 export const issueOf = (

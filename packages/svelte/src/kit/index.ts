@@ -8,7 +8,8 @@
  *
  * Each module is a namespace here, and importable on its own from
  * `@thomasfosterau/effect-forms-svelte/kit/<Module>`. {@link formAction} is
- * also exported by itself.
+ * also exported by itself. `/kit/RemoteForm` isn't part of this entry, since
+ * `$app/server` can't load in the browser.
  *
  * Needs `@sveltejs/kit` (an optional peer of the package, required by this
  * entry). The JSON:API error shape is `@thomasfosterau/effect-jsonapi`'s
