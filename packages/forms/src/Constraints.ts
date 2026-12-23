@@ -142,6 +142,7 @@ interface ConstraintPatch {
   readonly exclusiveMinimum?: number;
   readonly exclusiveMaximum?: number;
   readonly divisor?: number;
+  readonly accept?: string;
 }
 
 /** Whether `source` ends in an unescaped `$`. */
@@ -268,6 +269,10 @@ const payloadPatches: R.ReadonlyRecord<
   "effect/schema/isMultipleOf": patchFrom(Schema.Struct({ divisor: Schema.Finite }), (p) => ({
     divisor: p.divisor,
   })),
+  "effect-forms/isMimeType": patchFrom(
+    Schema.Struct({ accept: Schema.Array(Schema.String) }),
+    (p) => ({ accept: p.accept.join(",") }),
+  ),
 };
 
 /**
@@ -294,6 +299,7 @@ interface Settled {
   readonly exclusiveMinimum: Option.Option<number>;
   readonly exclusiveMaximum: Option.Option<number>;
   readonly divisor: Option.Option<number>;
+  readonly accept: Option.Option<string>;
 }
 
 /** Combine two optional bounds, keeping the tighter one. */
@@ -323,6 +329,8 @@ const settle = (settled: Settled, patch: ConstraintPatch): Settled => ({
     Option.fromUndefinedOr(patch.exclusiveMaximum),
   ),
   divisor: Option.orElse(Option.fromUndefinedOr(patch.divisor), () => settled.divisor),
+  // One list is enough: it offers every file that satisfies them all.
+  accept: Option.orElse(Option.fromUndefinedOr(patch.accept), () => settled.accept),
 });
 
 const unsettled: Settled = {
@@ -334,6 +342,7 @@ const unsettled: Settled = {
   exclusiveMinimum: Option.none(),
   exclusiveMaximum: Option.none(),
   divisor: Option.none(),
+  accept: Option.none(),
 };
 
 /**
@@ -457,16 +466,17 @@ function constraintFromChecks(outer: SchemaAST.AST, inner: SchemaAST.AST): Input
     return representation === undefined ? [] : [representation];
   });
 
-  const input = {
-    ...present(typeOf(inner, filters), (type) => ({ type })),
-    ...formInputOf(outer, inner),
-  };
   const settled = Arr.reduce(representations, unsettled, (out, representation) =>
     Option.match(applyPayloadPatch(representation), {
       onNone: () => out,
       onSome: (patch) => settle(out, patch),
     }),
   );
+  const input = {
+    ...present(typeOf(inner, filters), (type) => ({ type })),
+    ...present(settled.accept, (accept) => ({ accept })),
+    ...formInputOf(outer, inner),
+  };
   const integer = Arr.some(representations, isIntCheck);
   const min = tighterMin(settled.minimum, inclusiveFrom(settled.exclusiveMinimum, integer, 1));
   const max = tighterMax(settled.maximum, inclusiveFrom(settled.exclusiveMaximum, integer, -1));
@@ -619,6 +629,13 @@ export function constraintsFromSchema(
   const base = SchemaAST.isObjects(ast) ? constraintsForObjects(ast) : {};
   return mergeConstraints(base, overrides);
 }
+
+/** Whether any input in the tree is a file input, so its form must post as `multipart/form-data`. */
+export const hasFileInput = (constraints: InputConstraints): boolean =>
+  Arr.some(
+    Arr.filter(R.values<string, InputConstraints[string]>(constraints), P.isNotUndefined),
+    (node) => (isLeafConstraint(node) ? node.type === "file" : hasFileInput(node)),
+  );
 
 /**
  * Read the {@link InputConstraint} leaf at `path` in an {@link InputConstraints}

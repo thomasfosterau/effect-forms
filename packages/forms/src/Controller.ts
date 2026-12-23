@@ -32,6 +32,7 @@ import * as FormBody from "./FormData.ts";
 import type { FormIssue, FormPath, LeafFormatter } from "./Issues.ts";
 import * as Mode from "./Mode.ts";
 import * as Path from "./Path.ts";
+import { keepFiles } from "./FileField.ts";
 import type { FormActionResult } from "./Result.ts";
 import type { FormState } from "./State.ts";
 import {
@@ -756,18 +757,22 @@ const afterReset = <A, Message>(
 const afterHydrate = <A, Message>(
   state: ControllerState<A, Message>,
   from: FormState<A, Message>,
-): ControllerState<A, Message> => ({
-  ...state,
-  data: from.data,
-  settled: from.data,
-  errors: { client: Errors.noErrors, server: from.errors },
-  inputIssues: {},
-  verdicts: from.isPosted ? wholeForm : [],
-  hasValidated: from.isPosted,
-  isValid: from.isValid,
-  isPosted: from.isPosted,
-  message: Option.fromUndefinedOr(from.message),
-});
+): ControllerState<A, Message> => {
+  const isRefused = from.isPosted && !from.isValid;
+  const data = isRefused ? keepFiles(from.data, state.data) : from.data;
+  return {
+    ...state,
+    data,
+    settled: data,
+    errors: { client: Errors.noErrors, server: from.errors },
+    inputIssues: {},
+    verdicts: from.isPosted ? wholeForm : [],
+    hasValidated: from.isPosted,
+    isValid: from.isValid,
+    isPosted: from.isPosted,
+    message: Option.fromUndefinedOr(from.message),
+  };
+};
 
 /** Whether the data holds changes no submission has sent. */
 const hasUnsubmittedChanges = <A extends Path.FormValue, Message>(
@@ -800,7 +805,7 @@ const afterSubmit = <A, Message>(
       ? { data: Option.none<A>(), rebaseTo: Option.none<A>() }
       : computeDataApplication({
           ...options,
-          appliedData: update.data,
+          appliedData: options.isSuccess ? update.data : keepFiles(update.data, state.data),
           initial: state.initial,
           submittedData: Option.getOrElse(state.lastSubmitted, () => state.data),
         });

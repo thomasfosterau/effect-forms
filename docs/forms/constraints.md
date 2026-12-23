@@ -20,6 +20,7 @@ Native input attributes (`type`, `required`, `minlength`/`maxlength`, `min`/`max
 
 - **A checkbox is `required` only for `Literal(true)`**, since `required` on one means "must be ticked".
 - **`multiple`** is set for an array of files or literals, which one control can hold. Such a control is `required` only if the array can't be empty.
+- **`accept`** comes from `FileField.isMimeType`, which [`FileField.make` and `many`](files.md) add.
 - **A date input reads and writes its own format** (`2026-01-31`, or `2026-01-31T09:00` for `datetime-local`), so fill the field with that and not with a full ISO timestamp.
 
 To choose for yourself, annotate the field with `formInput`. It wins over what is derived, and `overrides` wins over both:

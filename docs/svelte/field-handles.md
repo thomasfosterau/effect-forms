@@ -59,6 +59,32 @@ The ids depend only on the form's `id` and the path, so the server's HTML and th
 
 `isDirty` only tracks writes made through `field.value = …`, `form.set(focus, value)` or the array mutators. A form that binds `bind:value={form.data.x}` directly, bypassing them, never marks that field dirty.
 
+## Files
+
+`form.files(focus)` connects a file input to its field, single or `multiple`. Bind its `list` to the input, and read or change the files through `value`:
+
+```svelte
+<script lang="ts">
+  const attachments = form.field((o) => o.key("attachments"));
+  const files = form.files((o) => o.key("attachments"));
+</script>
+
+<form {...form.props}>
+  <input {...attachments.attrs()} type="file" bind:files={files.list} />
+  {#each files.value as file, i}
+    <button type="button" onclick={() => (files.value = files.value.filter((_, at) => at !== i))}>
+      Remove {file.name}
+    </button>
+  {/each}
+</form>
+```
+
+`value` is always a list. A single field holds its first file, or `undefined`.
+
+A form with a file field needs `enctype="multipart/form-data"`. `form.props`, `/kit`'s `enhanceForm(form)` and `use:form.enhance` set it. They log a warning if the form names another.
+
+See [Files](../forms/files.md) for the schema.
+
 ## Errors
 
 `form.errorsAt(focus)` returns the messages attached to that field, as `readonly string[]`:

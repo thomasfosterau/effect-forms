@@ -38,7 +38,7 @@ import {
   jsonapiFailure,
 } from "./CommandFailure.ts";
 import { pathFromPointer } from "./Pointer.ts";
-import { redactSensitive } from "./Redact.ts";
+import { describedFiles, redactSensitive } from "./Redact.ts";
 
 type FormState<A, Message = unknown> = State.FormState<A, Message>;
 type FormActionResult<A, Message = unknown> = Result.FormActionResult<A, Message>;
@@ -191,8 +191,9 @@ export interface FormActionOptions<A, O, E = never, F = never> {
    * Applied to every form state echoed back to the browser (an invalid
    * submission, a routed command failure), so a secret never rides a
    * response body. Defaults to {@link redactSensitive}, which blanks
-   * password-like fields and drops posted files; a function given here
-   * replaces it, so compose with it to keep that behaviour.
+   * password-like fields; a function given here replaces it, so compose with
+   * it to keep that behaviour. Any file still in the state is then replaced
+   * with its name, size and type, since SvelteKit can't serialise one.
    */
   readonly redact?: (state: FormState<A>) => FormState<A>;
   /**
@@ -301,7 +302,8 @@ export async function runFormAction<
   options: FormActionOptions<S["Type"] | Blank, O, E, F> = {},
 ): Promise<FormActionResult<S["Type"] | Blank>> {
   if (request.signal.aborted) throw request.signal.reason;
-  const redact = options.redact ?? redactSensitive;
+  const redactOwn = options.redact ?? redactSensitive;
+  const redact = (state: FormState<S["Type"] | Blank>) => describedFiles(redactOwn(state));
   const classify = options.classify ?? jsonapiFailure;
   const program = Effect.flatMap(
     form.validate(request),

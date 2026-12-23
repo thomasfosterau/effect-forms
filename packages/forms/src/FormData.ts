@@ -265,9 +265,29 @@ const expectsRecord = (encoded: Option.Option<SchemaAST.AST>): boolean =>
     return Arr.some(members, SchemaAST.isObjects) && !Arr.some(members, SchemaAST.isArrays);
   });
 
-function finaliseSlot(slot: Slot, encoded: Option.Option<SchemaAST.AST>): FormBodyValue {
-  if (slot instanceof Branch) return finaliseBranch(slot, encoded);
-  return slot.values.length === 1 ? Arr.getUnsafe(slot.values, 0) : [...slot.values];
+/** Whether `value` is what a browser posts for a file input with nothing chosen. */
+const isEmptyFile = (value: FormDataEntryValue | Blob): boolean =>
+  !P.isUndefined(globalThis.File) && value instanceof File && value.name === "" && value.size === 0;
+
+/** Whether the schema reads a list here and nothing a single posted value could be. */
+const expectsList = (encoded: Option.Option<SchemaAST.AST>): boolean =>
+  Option.exists(encoded, (ast) => {
+    const leaves = Arr.filter(
+      leavesOf(ast),
+      (leaf) => !SchemaAST.isUndefined(leaf) && !SchemaAST.isNull(leaf),
+    );
+    return Arr.isReadonlyArrayNonEmpty(leaves) && Arr.every(leaves, SchemaAST.isArrays);
+  });
+
+/** The value of `slot`, or `None` for a file input with nothing chosen. */
+function finaliseSlot(
+  slot: Slot,
+  encoded: Option.Option<SchemaAST.AST>,
+): Option.Option<FormBodyValue> {
+  if (slot instanceof Branch) return Option.some(finaliseBranch(slot, encoded));
+  const values = Arr.filter(slot.values, (value) => !isEmptyFile(value));
+  if (expectsList(encoded) || values.length > 1) return Option.some(values);
+  return Arr.head(values);
 }
 
 const byIndex = Order.mapInput(Order.Number, ([key]: readonly [string, Slot]) => Number(key));
@@ -280,8 +300,8 @@ const byIndex = Order.mapInput(Order.Number, ([key]: readonly [string, Slot]) =>
  */
 function finaliseBranch(branch: Branch, encoded: Option.Option<SchemaAST.AST>): FormBodyValue {
   const keyed = R.toEntries(branch.keyed);
-  const appended = Arr.map(branch.appended, (slot) =>
-    finaliseSlot(slot, encodedChild(encoded, "")),
+  const appended = Arr.getSomes(
+    Arr.map(branch.appended, (slot) => finaliseSlot(slot, encodedChild(encoded, ""))),
   );
   if (
     Arr.every(keyed, ([key]) => isIndexToken(key) && !HashSet.has(branch.quotedKeys, key)) &&
@@ -296,13 +316,16 @@ function finaliseBranch(branch: Branch, encoded: Option.Option<SchemaAST.AST>): 
       const sparse: Array<FormBodyValue> = [];
       sparse.length = lastIndex + 1;
       Arr.forEach(items, ([key, slot]) => {
-        sparse[Number(key)] = finaliseSlot(slot, encodedChild(encoded, key));
+        const value = finaliseSlot(slot, encodedChild(encoded, key));
+        if (Option.isSome(value)) sparse[Number(key)] = value.value;
       });
       sparse.push(...appended);
       return sparse;
     }
     return [
-      ...Arr.map(items, ([key, slot]) => finaliseSlot(slot, encodedChild(encoded, key))),
+      ...Arr.getSomes(
+        Arr.map(items, ([key, slot]) => finaliseSlot(slot, encodedChild(encoded, key))),
+      ),
       ...appended,
     ];
   }
@@ -319,9 +342,13 @@ function finaliseRecord(
     isIndexToken(key) ? Math.max(next, Number(key) + 1) : next,
   );
   return R.fromEntries([
-    ...Arr.map(
-      keyed,
-      ([key, slot]) => [key, finaliseSlot(slot, encodedChild(encoded, key))] as const,
+    ...Arr.getSomes(
+      Arr.map(keyed, ([key, slot]) =>
+        Option.map(
+          finaliseSlot(slot, encodedChild(encoded, key)),
+          (value) => [key, value] as const,
+        ),
+      ),
     ),
     ...Arr.map(appended, (value, i) => [String(firstFree + i), value] as const),
   ]);
@@ -336,8 +363,9 @@ function entriesOf(source: FormBodySource): Iterable<FormBodyEntry> {
 /**
  * Parse a form body into a nested object / array tree. Field names use dot or
  * bracket path notation (see {@link parseFieldPath}); a name posted more than
- * once (bare or indexed) collects its values into an array; `File` values
- * pass through. A node whose unquoted keys are all indexes becomes an array,
+ * once (bare or indexed) collects its values into an array, as does one posted
+ * once where `schema` reads only a list; `File` values pass through, and a file
+ * input with nothing chosen reads as absent (or as an empty list). A node whose unquoted keys are all indexes becomes an array,
  * compacted in index order unless a quoted parent key marks it as encoder-
  * produced, when explicit indices and gaps are preserved. If `schema`'s
  * encoded side expects an object there (a `Schema.Record` keyed by numeric
@@ -372,7 +400,7 @@ export function formDataToObject(source: FormBodySource, schema?: Schema.Top): F
   const encoded = Option.map(Option.fromUndefinedOr(schema), (s) => SchemaAST.toEncoded(s.ast));
   return finaliseRecord(
     R.toEntries(root.keyed),
-    Arr.map(root.appended, (slot) => finaliseSlot(slot, encodedChild(encoded, ""))),
+    Arr.getSomes(Arr.map(root.appended, (slot) => finaliseSlot(slot, encodedChild(encoded, "")))),
     encoded,
   );
 }
@@ -394,6 +422,21 @@ const readsOnlyText = (leaves: ReadonlyArray<SchemaAST.AST>): boolean =>
       SchemaAST.isAny(leaf) ||
       (SchemaAST.isLiteral(leaf) && P.isNumber(leaf.literal)),
   );
+
+/** Whether the schema reads a file here, and nothing else a control holds. */
+const readsOnlyFile = (leaves: ReadonlyArray<SchemaAST.AST>): boolean =>
+  Arr.some(leaves, isFile) &&
+  Arr.every(
+    leaves,
+    (leaf) => isFile(leaf) || SchemaAST.isNull(leaf) || SchemaAST.isUndefined(leaf),
+  );
+
+const isFile = (ast: SchemaAST.AST): boolean => {
+  const representation = SchemaAST.isDeclaration(ast)
+    ? ast.annotations?.["representation"]
+    : undefined;
+  return P.hasProperty(representation, "id") && representation.id === "effect/schema/File";
+};
 
 /** What an emptied number input's `null` means under `ast`: `null` where that is allowed, else absent, else blank. */
 const readNull = (ast: SchemaAST.AST): Path.FormValue => {
@@ -417,6 +460,8 @@ const readInput = (
   encoded: Option.Option<SchemaAST.AST>,
 ): Path.FormValue => {
   if (Option.isNone(encoded)) return value;
+  // A blank, or the descriptor of a file sent to a server, is no file.
+  if (!isBlob(value) && readsOnlyFile(leavesOf(encoded.value))) return undefined;
   if (value === null) return readNull(encoded.value);
   if (P.isNumber(value)) return readsOnlyText(leavesOf(encoded.value)) ? String(value) : value;
   if (isFormList(value)) {
@@ -436,7 +481,8 @@ const readInput = (
  * `data` as the body it posts would read, where a bound number input holds
  * something else: a number becomes a string where `schema` reads only text
  * (`Schema.FiniteFromString`), and the `null` of an emptied one becomes the
- * absent or blank value the schema expects. Client-side validation decodes
+ * absent or blank value the schema expects. Where the schema reads a file,
+ * anything else counts as none chosen. Client-side validation decodes
  * this, so it agrees with the server.
  *
  * @example

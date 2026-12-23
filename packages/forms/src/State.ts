@@ -14,6 +14,7 @@ import * as Schema from "effect/Schema";
 import type * as Types from "effect/Types";
 import type { InputConstraints } from "./Constraints.ts";
 import { type FormErrors, hasErrors, noErrors, setError } from "./Errors.ts";
+import { describeFiles, type WithoutFiles } from "./FileField.ts";
 import type { FormPath } from "./Issues.ts";
 
 /**
@@ -133,6 +134,26 @@ export function withError<A, Message>(
 ): FormState<A, Message> {
   return { ...state, isValid: false, errors: setError(state.errors, path, message) };
 }
+
+/**
+ * Return a new state whose files are {@link module:effect-forms/FileField}
+ * descriptors (`{ name, size, type }`), so it can be serialised: neither JSON
+ * nor SvelteKit's action data can carry a `File`.
+ *
+ * @example
+ * ```ts
+ * import { State } from "@thomasfosterau/effect-forms"
+ *
+ * const state = State.make({ cv: new File(["Ada"], "cv.txt", { type: "text/plain" }) })
+ * console.log(State.withoutFiles(state).data) // { cv: { name: "cv.txt", size: 3, type: "text/plain" } }
+ * ```
+ */
+export const withoutFiles = <A, Message>(
+  state: FormState<A, Message>,
+): FormState<WithoutFiles<A>, Message> => ({
+  ...state,
+  data: describeFiles(state.data),
+});
 
 /** Whether the state is valid. Equivalent to reading `state.isValid`, for use as a function (`Array.filter(states, State.isValid)`). */
 export const isValid = <A, Message>(state: FormState<A, Message>): boolean => state.isValid;
