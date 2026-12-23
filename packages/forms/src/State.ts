@@ -10,12 +10,14 @@
  * @module effect-forms/State
  */
 
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Types from "effect/Types";
 import type { InputConstraints } from "./Constraints.ts";
 import { type FormErrors, hasErrors, noErrors, setError } from "./Errors.ts";
 import { describeFiles, type WithoutFiles } from "./FileField.ts";
 import type { FormPath } from "./Issues.ts";
+import * as Steps from "./Steps.ts";
 
 /**
  * A form snapshot.
@@ -30,6 +32,8 @@ import type { FormPath } from "./Issues.ts";
  * - `errors` is the nested {@link FormErrors} tree.
  * - `message` is an optional status payload (a free-form status payload).
  * - `constraints` is the optional derived {@link InputConstraints} tree.
+ * - `step` is the step to show, in a form with steps ({@link
+ *   module:effect-forms/Steps}).
  */
 export interface FormState<A, Message = unknown> {
   readonly id: string;
@@ -39,6 +43,7 @@ export interface FormState<A, Message = unknown> {
   readonly errors: FormErrors;
   readonly message?: Message;
   readonly constraints?: InputConstraints;
+  readonly step?: string;
 }
 
 /** Options for {@link make}. */
@@ -55,6 +60,8 @@ export interface MakeFormStateOptions<Message> {
   readonly message?: Message;
   /** Native input constraints. Omitted by default. */
   readonly constraints?: InputConstraints;
+  /** The step to show, in a form with steps. Omitted by default. */
+  readonly step?: string;
 }
 
 /** Build a {@link FormState} from data plus overrides. `isValid` defaults to "no errors". */
@@ -72,6 +79,7 @@ export function make<A, Message = unknown>(
   };
   if (options.message !== undefined) state.message = options.message;
   if (options.constraints !== undefined) state.constraints = options.constraints;
+  if (options.step !== undefined) state.step = options.step;
   return state;
 }
 
@@ -136,6 +144,19 @@ export function withError<A, Message>(
 }
 
 /**
+ * Return a new state at the first of `steps` that has an error on one of its
+ * fields, or where it was if none has.
+ */
+export const atErrors = <A, Message>(
+  state: FormState<A, Message>,
+  steps: Steps.StepList,
+): FormState<A, Message> =>
+  Option.match(Steps.withErrors(steps, state.errors), {
+    onNone: () => state,
+    onSome: (step) => ({ ...state, step }),
+  });
+
+/**
  * Return a new state whose files are {@link module:effect-forms/FileField}
  * descriptors (`{ name, size, type }`), so it can be serialised: neither JSON
  * nor SvelteKit's action data can carry a `File`.
@@ -168,5 +189,6 @@ export function FormStateSchema<DataSchema extends Schema.Top>(data: DataSchema)
     errors: Schema.Record(Schema.String, Schema.Unknown),
     message: Schema.optional(Schema.Unknown),
     constraints: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+    step: Schema.optional(Schema.String),
   });
 }

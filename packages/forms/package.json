@@ -102,6 +102,10 @@
       "types": "./dist/State.d.ts",
       "import": "./dist/State.js"
     },
+    "./Steps": {
+      "types": "./dist/Steps.d.ts",
+      "import": "./dist/Steps.js"
+    },
     "./Submission": {
       "types": "./dist/Submission.d.ts",
       "import": "./dist/Submission.js"

@@ -26,6 +26,7 @@ import {
   Path,
   Result,
   State,
+  Steps,
   Submission,
   Summary,
   Validate,
@@ -54,6 +55,7 @@ import { detachedData } from "./DetachedData.svelte.ts";
 import {
   type FormUpdate,
   isActionResponse,
+  objectToEntries,
   objectToFormData,
   parseActionResult,
 } from "./EnhanceCore.ts";
@@ -419,6 +421,11 @@ export interface FormOptions<S extends Validate.ServiceFreeSchema, A, Message, R
    * errors say why. See {@link refinementsOf}.
    */
   readonly refinements?: FormRefinements<R>;
+  /**
+   * The form's steps, set automatically when {@link createForm} is given a
+   * {@link FormBuilder} with some: see {@link FormStore.step}.
+   */
+  readonly steps?: Controller.StepValidation<R>;
   /** The action URL the form posts to (defaults to the current page's action). */
   readonly action?: string;
   /** Reset `data` back to the initial values after a successful submit. */
@@ -600,6 +607,13 @@ export interface SummaryProps {
   readonly role?: "alert";
 }
 
+/** The attributes of one hidden input: {@link FormStore.stepInputs}. */
+export interface HiddenInput {
+  readonly type: "hidden";
+  readonly name: string;
+  readonly value: string;
+}
+
 /** The inputs a {@link FormStore.validity} attachment covers, and how each relates to a field. */
 interface ValiditySource {
   readonly form: () => Option.Option<HTMLFormElement>;
@@ -608,6 +622,8 @@ interface ValiditySource {
   /** The first visible error of each control's field, read now. */
   readonly errors: () => (control: Control) => Option.Option<string>;
 }
+
+const hiddenInput = (name: string, value: string): HiddenInput => ({ type: "hidden", name, value });
 
 /** A reactive form, returned by {@link createForm}. */
 export class FormStore<
@@ -651,6 +667,7 @@ export class FormStore<
   #verdicts: ReadonlyArray<Controller.Verdict> = $state.raw([]);
   /** Whether *any* validation (whole-form or per-field) has run yet — see {@link canSubmit}. */
   #hasValidated = $state(false);
+  #step: Option.Option<string> = $state.raw(Option.none());
   #lastSubmitOutcome: Option.Option<"success" | "failure"> = $state.raw(Option.none());
 
   readonly id: string;
@@ -693,17 +710,46 @@ export class FormStore<
    * Every visible field message with its field's id and label, in the schema's
    * field order: an error summary whose lines link to their inputs
    * (`href="#{fieldId}"`). The form-level messages are {@link formErrors}.
+   * In a form with steps, it has those of the {@link step} on show.
    */
   readonly errorSummary: ReadonlyArray<Summary.Entry> = $derived.by(() => {
     const { schema, labels } = this.#options;
     const options: Mutable<Summary.SummaryOptions> = {
       id: this.id,
-      isVisible: (path) => this.#showsErrorsAt(path),
+      isVisible: (path) => this.#isOnShow(path) && this.#showsErrorsAt(path),
     };
     if (schema !== undefined) options.schema = schema;
     if (labels !== undefined) options.labels = labels;
     return Summary.make(this.#mergedErrors, options);
   });
+  /** The id of the step on show, in a form built with `FormBuilder.steps`; `undefined` in any other. */
+  readonly step: FormState<A, Message>["step"] = $derived(Option.getOrUndefined(this.#step));
+  /**
+   * Whether submitting sends the form: at the last {@link step}, and always
+   * without steps. Before it, a submission goes to the {@link next} step.
+   */
+  readonly isLastStep: boolean = $derived(
+    Option.match(this.#step, {
+      onNone: () => true,
+      onSome: (id) => Steps.isLast(this.#steps, id),
+    }),
+  );
+  /**
+   * The hidden inputs a form with steps needs inside its `<form>`: the step on
+   * show, and what the other steps' fields hold, since their inputs aren't
+   * rendered. `{#each form.stepInputs as input (input.name)}<input {...input} />{/each}`.
+   * A hidden input can't hold a file, so ask for those in the last step. Empty
+   * without steps.
+   */
+  readonly stepInputs: ReadonlyArray<HiddenInput> = $derived.by(() =>
+    Option.match(this.#step, {
+      onNone: () => [],
+      onSome: (id) => [
+        hiddenInput(Steps.fieldName, id),
+        ...Arr.map(this.#entriesElsewhere(), ([name, value]) => hiddenInput(name, value)),
+      ],
+    }),
+  );
   /** Whether any async field validator or `refineEffect` run is currently in flight. */
   readonly isValidating: boolean = $derived(!R.isEmptyReadonlyRecord(this.#validating));
   /** Whether the form has ever been submitted (attempted). */
@@ -774,6 +820,7 @@ export class FormStore<
     this.#projected = state;
     this.#handedOver = seed;
     this.#initial = $state.raw(seed);
+    this.#step = state.step;
     this.#serverErrors = state.errors.server;
     this.message = initial.message;
     // The `{ schema, defaults }` overload always arrives with `constraints`
@@ -791,8 +838,9 @@ export class FormStore<
 
   /** The controller's options: the store's own, with the validators' services provided. */
   #controllerOptions(options: StoreOptions<S, A, Message, R>): Controller.ControllerOptions<A> {
-    const { schema, mode, refinements, validationFormat, resetForm, delayMs } = options;
+    const { schema, mode, validationFormat, resetForm, delayMs } = options;
     const controllerOptions: Mutable<Controller.ControllerOptions<A>> = {
+      ...this.#wholeFormOptions(options),
       validators: Arr.map(options.validators?.(this.root) ?? [], (bound) =>
         this.#withServices(bound),
       ),
@@ -806,9 +854,6 @@ export class FormStore<
     if (validationFormat !== undefined) controllerOptions.validationFormat = validationFormat;
     if (resetForm !== undefined) controllerOptions.resetForm = resetForm;
     if (delayMs !== undefined) controllerOptions.delay = Duration.millis(delayMs);
-    if (refinements !== undefined) {
-      controllerOptions.refinements = (data) => this.#provided(refinements(data));
-    }
     return controllerOptions;
   }
 
@@ -819,6 +864,58 @@ export class FormStore<
       Effect.flatMap((services) => Effect.provide(effect, services)),
       Effect.scoped,
     );
+  }
+
+  /** The options that validate the form beyond its schema, with their services provided. */
+  #wholeFormOptions({
+    refinements,
+    steps,
+  }: StoreOptions<S, A, Message, R>): Pick<
+    Controller.ControllerOptions<A>,
+    "refinements" | "steps"
+  > {
+    if (steps === undefined) {
+      return refinements === undefined
+        ? {}
+        : { refinements: (data) => this.#provided(refinements(data)) };
+    }
+    const { refinementIssues, ...validation } = steps;
+    return {
+      steps:
+        refinementIssues === undefined
+          ? validation
+          : {
+              ...validation,
+              refinementIssues: (step, data) => this.#provided(refinementIssues(step, data)),
+            },
+    };
+  }
+
+  /** The form's steps, in order. */
+  get #steps(): Steps.StepList {
+    return this.#options.steps?.steps ?? [];
+  }
+
+  /** Whether the field at `path` is in the step on show; everything is, without steps. */
+  #isOnShow(path: FormPath): boolean {
+    const step = Steps.ofPath(this.#steps, path);
+    return Option.isNone(step) || Option.contains(this.#step, step.value);
+  }
+
+  /** Whether `path` is a file field's, or runs through one (to a member of a file's descriptor). */
+  #isInFileField(path: FormPath): boolean {
+    return Arr.some(
+      path,
+      (_, i) => Constraints.constraintAt(this.constraints, Arr.take(path, i + 1)).type === "file",
+    );
+  }
+
+  /** What the fields outside the step on show hold, as they would post, files aside. */
+  #entriesElsewhere(): ReadonlyArray<readonly [string, string]> {
+    return Arr.filter(objectToEntries(this.data), ([name]) => {
+      const path = Path.fromString(name);
+      return !this.#isOnShow(path) && !this.#isInFileField(path);
+    });
   }
 
   /** `bound` with its async validators' services provided. */
@@ -878,6 +975,7 @@ export class FormStore<
     this.#hasValidated = next.hasValidated;
     this.#verdicts = next.verdicts;
     this.#lastSubmitOutcome = next.lastSubmitOutcome;
+    this.#step = next.step;
     this.#projectPublic(last, next);
   }
 
@@ -1047,6 +1145,35 @@ export class FormStore<
     this.#dispatch(Controller.adopt(this.#handOver()));
     this.#dispatch(Controller.validate);
     return this.isValid;
+  }
+
+  /**
+   * In a form with steps, validate the {@link step} on show, its
+   * `refineEffect` refinements included, and go to the next one if it passes;
+   * otherwise show its errors and move the user to them, as a failed
+   * submission does. Answers whether it passed. Submitting the form does this
+   * before the last step, so a plain submit button works with and without
+   * JavaScript. Without steps it validates the form and goes nowhere.
+   */
+  async next(node?: HTMLFormElement): Promise<boolean> {
+    this.#follow();
+    this.#dispatch(Controller.adopt(this.#handOver()));
+    const passed = await storeRuntime.runPromise(this.#controller.next);
+    this.#project();
+    if (!passed) await this.focusErrors(node);
+    return passed;
+  }
+
+  /** Show the step before, keeping what was typed; nothing at the first. */
+  back(): void {
+    this.#dispatch(Controller.back);
+  }
+
+  /** Every message on the fields of step `id`, shown or not: for marking it in a list of steps. */
+  stepErrors(id: string): ReadonlyArray<FormIssue> {
+    return Arr.filter(Errors.flattenErrors(this.#mergedErrors), ({ path }) =>
+      Option.contains(Steps.ofPath(this.#steps, path), id),
+    );
   }
 
   /** Validate the field `at` names against the schema, returning that field's messages. */
@@ -1431,13 +1558,15 @@ export class FormStore<
 
   /** A serialisable snapshot for SvelteKit's `snapshot` capture/restore. */
   capture(): FormState<A, Message> {
-    const state = State.make<A, Message>(this.#detachedData(), {
+    const options: Mutable<State.MakeFormStateOptions<Message>> = {
       id: this.id,
       isValid: this.isValid,
       isPosted: this.isPosted,
       errors: this.#mergedErrors,
       constraints: this.constraints,
-    });
+    };
+    if (this.step !== undefined) options.step = this.step;
+    const state = State.make<A, Message>(this.#detachedData(), options);
     return this.message === undefined ? state : State.withMessage(state, this.message);
   }
 
@@ -1505,6 +1634,10 @@ export class FormStore<
     submitter: Option.Option<HTMLElement>,
     isAutoSubmit: boolean,
   ): Promise<void> {
+    if (!this.isLastStep) {
+      await this.next(node);
+      return;
+    }
     // `new FormData(node, submitter)` folds the clicked button's name/value in,
     // matching the native no-JS POST; the auto-submit path calls this with no
     // submitter by definition, so it keeps its current (button-less) body.
@@ -1770,11 +1903,17 @@ const builderStoreOptions = <F extends FormFields, RefineR>(
   readonly schema: Schema.Struct<F>;
   readonly fields: Field.FieldsRecord;
   readonly refinements?: FormRefinements<RefineR>;
+  readonly steps?: Controller.StepValidation<RefineR>;
 } => {
-  const schema = FormBuilder.buildSchema(builder);
-  return Option.match(refinementsOf(builder), {
-    onNone: () => ({ schema, fields: builder.fields }),
-    onSome: (refinements) => ({ schema, fields: builder.fields, refinements }),
+  const base = { schema: FormBuilder.buildSchema(builder), fields: builder.fields };
+  // The steps run the refinements themselves.
+  return Option.match(Controller.stepsOf(builder), {
+    onSome: (steps) => ({ ...base, steps }),
+    onNone: () =>
+      Option.match(refinementsOf(builder), {
+        onNone: () => base,
+        onSome: (refinements) => ({ ...base, refinements }),
+      }),
   });
 };
 

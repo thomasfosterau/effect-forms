@@ -54,4 +54,35 @@ The bound schema must be service-free with `FormValue` decoded and encoded sides
 
 **Field arrays** — `append(focus, value)`, `insertItem(focus, i, value)`, `replaceItem(focus, i, value)`, `removeItem(focus, i)`, `clearItems(focus)`, `swap(focus, a, b)`, `move(focus, from, to)` mutate the array `focus` names immutably, with `value` typed as its item. The focus must name a `ReadonlyArray` field (every schema-derived array type is one); a hand-written `FormState<A>` whose `A` declares a mutable `T[]` field is rejected, because Optic's types are invariant, so declare it `ReadonlyArray<T>` (`.at(i)` itself works on either). `append` and `insertItem` always take the item. `blankItemAt(focus)` derives a blank item by walking the bound schema's AST there (any nesting depth, e.g. `authors[0].emails`), falling back to the top-level `FormBuilder` field when no schema is bound. It is typed as the `Field.BlankValue` it is (a blank need not be a valid item), so `form.append(tags, form.blankItemAt(tags))` compiles exactly where the items admit a blank (a `DraftData` array of `FormValue`s); a typed row passes its own blank (`form.append(tags, "")`). Every index-shifting mutation (`insertItem` / `removeItem` / `swap` / `move` / `clearItems`) remaps per-index touched flags and errors so they keep following their row — `replaceItem` drops only the replaced index's own touched flag / errors.
 
+**Steps** — `step`, `isLastStep`, `next()`, `back()`, `stepErrors(id)` and `stepInputs`: see [Steps](#steps).
+
 **Lifecycle options** — `onSubmit` (with `cancel()`), `onResult`, `onUpdate`, `onUpdated`, `onError`, `onRedirect`, plus `resetForm`, `taintedMessage`, `delayMs`, `focusOnError` / `scrollToError` / `labels` (see [Field handles](field-handles.md#error-summary-and-focus)), `validityMessages`, and a `submit` transport override (defaults to a POST to the form's action through Effect's `HttpClient` on the platform `fetch`, run on a store-owned `ManagedRuntime` so a custom `layer` does not reroute it; a response body that is not JSON yields an `Error` result with the message `"Request failed"`; the body is parsed as a JSON [`FormActionResult`](https://github.com/thomasfosterau/effect-forms/blob/trunk/packages/forms/src/Result.ts) or a bare `FormState`).
+
+## Steps
+
+A builder with [steps](../forms/builder.md#steps) is shown one step at a time. Render the fields of `form.step`, and `form.stepInputs` always:
+
+```svelte
+<script lang="ts">
+  const form = createForm(join); // a FormBuilder with steps "about" and "account"
+</script>
+
+<form {...form.props}>
+  {#each form.stepInputs as input (input.name)}<input {...input} />{/each}
+
+  {#if form.step === "about"}
+    <!-- the fields of the first step -->
+  {:else}
+    <!-- the fields of the second -->
+    <button type="button" onclick={() => form.back()}>Back</button>
+  {/if}
+  <button>{form.isLastStep ? "Join" : "Next"}</button>
+</form>
+```
+
+- **`next()`** validates the step on show, `refineEffect` refinements included, and goes to the next if it passes. If not, it shows the step's errors and moves the user to the first. Submitting before the last step does the same and sends nothing, so one submit button serves every step.
+- **`back()`** goes to the step before, and keeps what was typed.
+- **`stepInputs`** are the hidden inputs that post the current step and what the other steps hold, since their inputs aren't on the page.
+- **`stepErrors(id)`** lists a step's messages, shown or not, to mark it in a list of steps.
+- `errorSummary` covers the step on show. In the `onChange` and `onBlur` modes, validation covers the steps the user has reached.
+- `capture()` and `restore()` keep the step with the data. When the server refuses the form, the store shows the first step with an error.
