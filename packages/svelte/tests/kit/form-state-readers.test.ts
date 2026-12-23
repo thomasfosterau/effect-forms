@@ -8,7 +8,7 @@ import { Focus } from "@thomasfosterau/effect-forms";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { formStateOf, issuesFor, rootIssuesOf, valueOf } from "../../src/kit/index.ts";
+import { formStateOf, issuesFor, rootIssuesOf, valueOf } from "../../src/kit/FormStateReaders.ts";
 
 /** The input the routes below post: a focus on each of its fields. */
 interface Garden {

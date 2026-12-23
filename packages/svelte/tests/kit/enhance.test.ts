@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 import { assert, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { createForm } from "../../src/FormStore.svelte.ts";
 import { applyAction, enhanced } from "./app-forms.stub.ts";
-import { enhanceForm } from "../../src/kit/index.ts";
+import { enhanceForm } from "../../src/kit/Enhance.ts";
 
 const Named = Schema.Struct({ name: Schema.String });
 

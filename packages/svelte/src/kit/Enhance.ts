@@ -45,7 +45,7 @@ export interface EnhancedFormProps {
  * ```svelte
  * <script lang="ts">
  *   import { createForm } from "@thomasfosterau/effect-forms-svelte";
- *   import { enhanceForm } from "@thomasfosterau/effect-forms-svelte/kit";
+ *   import { enhanceForm } from "@thomasfosterau/effect-forms-svelte/kit/Enhance";
  *   let { data } = $props();
  *   const form = createForm(data.form);
  * </script>

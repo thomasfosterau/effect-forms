@@ -4,7 +4,8 @@
  */
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
-import { CommandFailure, userFixableMessage, withFailureParams } from "../../src/kit/index.ts";
+import { CommandFailure } from "../../src/kit/index.ts";
+import { userFixableMessage, withFailureParams } from "../../src/kit/ActionRedirect.ts";
 import { ErrorResponse } from "./fixtures.ts";
 
 describe("userFixableMessage", () => {

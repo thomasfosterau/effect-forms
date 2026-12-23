@@ -7,7 +7,7 @@ import { isRedirect } from "@sveltejs/kit";
 import { Form } from "@thomasfosterau/effect-forms";
 import * as Schema from "effect/Schema";
 import { afterEach, assert, describe, expect, it, vi } from "vite-plus/test";
-import { formAction, runFormAction } from "../../src/kit/index.ts";
+import { formAction, runFormAction } from "../../src/kit/FormAction.ts";
 import { post, requestEvent, testFailure } from "./fixtures.ts";
 import { captureLogs, expectRejectedLog } from "./log-capture.ts";
 

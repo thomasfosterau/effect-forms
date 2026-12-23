@@ -40,10 +40,80 @@
       "svelte": "./dist/index.js",
       "import": "./dist/index.js"
     },
+    "./ClientValidate": {
+      "types": "./dist/ClientValidate.d.ts",
+      "svelte": "./dist/ClientValidate.js",
+      "import": "./dist/ClientValidate.js"
+    },
+    "./EnhanceCore": {
+      "types": "./dist/EnhanceCore.d.ts",
+      "svelte": "./dist/EnhanceCore.js",
+      "import": "./dist/EnhanceCore.js"
+    },
+    "./EntityForm": {
+      "types": "./dist/EntityForm.d.ts",
+      "svelte": "./dist/EntityForm.js",
+      "import": "./dist/EntityForm.js"
+    },
+    "./FormStore": {
+      "types": "./dist/FormStore.svelte.d.ts",
+      "svelte": "./dist/FormStore.svelte.js",
+      "import": "./dist/FormStore.svelte.js"
+    },
+    "./Listeners": {
+      "types": "./dist/Listeners.d.ts",
+      "svelte": "./dist/Listeners.js",
+      "import": "./dist/Listeners.js"
+    },
+    "./SvelteKit": {
+      "types": "./dist/SvelteKit.d.ts",
+      "svelte": "./dist/SvelteKit.js",
+      "import": "./dist/SvelteKit.js"
+    },
+    "./Tainted": {
+      "types": "./dist/Tainted.d.ts",
+      "svelte": "./dist/Tainted.js",
+      "import": "./dist/Tainted.js"
+    },
     "./kit": {
       "types": "./dist/kit/index.d.ts",
       "svelte": "./dist/kit/index.js",
       "import": "./dist/kit/index.js"
+    },
+    "./kit/ActionRedirect": {
+      "types": "./dist/kit/ActionRedirect.d.ts",
+      "svelte": "./dist/kit/ActionRedirect.js",
+      "import": "./dist/kit/ActionRedirect.js"
+    },
+    "./kit/CommandFailure": {
+      "types": "./dist/kit/CommandFailure.d.ts",
+      "svelte": "./dist/kit/CommandFailure.js",
+      "import": "./dist/kit/CommandFailure.js"
+    },
+    "./kit/Enhance": {
+      "types": "./dist/kit/Enhance.d.ts",
+      "svelte": "./dist/kit/Enhance.js",
+      "import": "./dist/kit/Enhance.js"
+    },
+    "./kit/FormAction": {
+      "types": "./dist/kit/FormAction.d.ts",
+      "svelte": "./dist/kit/FormAction.js",
+      "import": "./dist/kit/FormAction.js"
+    },
+    "./kit/FormStateReaders": {
+      "types": "./dist/kit/FormStateReaders.d.ts",
+      "svelte": "./dist/kit/FormStateReaders.js",
+      "import": "./dist/kit/FormStateReaders.js"
+    },
+    "./kit/Pointer": {
+      "types": "./dist/kit/Pointer.d.ts",
+      "svelte": "./dist/kit/Pointer.js",
+      "import": "./dist/kit/Pointer.js"
+    },
+    "./kit/Redact": {
+      "types": "./dist/kit/Redact.d.ts",
+      "svelte": "./dist/kit/Redact.js",
+      "import": "./dist/kit/Redact.js"
     }
   },
   "publishConfig": {

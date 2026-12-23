@@ -25,7 +25,7 @@ const unescapeSegment = (segment: string): string =>
  *
  * @example
  * ```ts
- * import { fieldFromPointer } from "@thomasfosterau/effect-forms-svelte/kit";
+ * import { fieldFromPointer } from "@thomasfosterau/effect-forms-svelte/kit/Pointer";
  *
  * fieldFromPointer("/data/attributes/name"); // Option.some("name")
  * fieldFromPointer("/data/relationships/author"); // Option.none()
@@ -53,7 +53,7 @@ export const fieldFromPointer = (
  *
  * @example
  * ```ts
- * import { pathFromPointer } from "@thomasfosterau/effect-forms-svelte/kit";
+ * import { pathFromPointer } from "@thomasfosterau/effect-forms-svelte/kit/Pointer";
  *
  * pathFromPointer("/data/attributes/author/name"); // Option.some(["author", "name"])
  * pathFromPointer("/data/attributes/tags/0"); // Option.some(["tags", 0])

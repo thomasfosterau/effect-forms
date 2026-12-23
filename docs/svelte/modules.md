@@ -1,6 +1,13 @@
 # Modules
 
-Everything below is exported flat from the root entry (`@thomasfosterau/effect-forms-svelte`).
+Each module is a namespace of the root entry, and importable on its own from its subpath. The names below are its members. `createForm` is also exported from the root by itself.
+
+```ts
+import { createForm, EntityForm } from "@thomasfosterau/effect-forms-svelte";
+import { defineEntityForm } from "@thomasfosterau/effect-forms-svelte/EntityForm"; // = EntityForm.defineEntityForm
+```
+
+The `/kit` modules follow the same layout: see [/kit](kit.md).
 
 | Module                                                                                                              | Exports                                                                                                                                                                                         |
 | ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

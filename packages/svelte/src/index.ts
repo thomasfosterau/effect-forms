@@ -5,13 +5,18 @@
  * tracking, lifecycle events, and optional client-side validation against the
  * same Effect Schema the server uses.
  *
+ * Each module is a namespace here, and importable on its own from
+ * `@thomasfosterau/effect-forms-svelte/<Module>`. `createForm` is also
+ * exported by itself.
+ *
  * @module effect-forms-svelte
  */
 
-export * from "./ClientValidate.ts";
-export * from "./EnhanceCore.ts";
-export * from "./EntityForm.ts";
-export * from "./FormStore.svelte.ts";
-export * from "./Listeners.ts";
-export * from "./SvelteKit.ts";
-export * from "./Tainted.ts";
+export * as ClientValidate from "./ClientValidate.ts";
+export * as EnhanceCore from "./EnhanceCore.ts";
+export * as EntityForm from "./EntityForm.ts";
+export * as FormStore from "./FormStore.svelte.ts";
+export { createForm } from "./FormStore.svelte.ts";
+export * as Listeners from "./Listeners.ts";
+export * as SvelteKit from "./SvelteKit.ts";
+export * as Tainted from "./Tainted.ts";
