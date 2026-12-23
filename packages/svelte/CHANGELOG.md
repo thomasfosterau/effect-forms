@@ -1,5 +1,167 @@
 # @thomasfosterau/effect-forms-svelte
 
+## 0.9.0
+
+### Minor Changes
+
+- 40bc178: Add accessible fields, an error summary, and focus on a failed submission.
+
+  Svelte bindings:
+
+  - `field.attrs(type)` returns an input's `id`, `name`, `type`, native constraints, `aria-invalid`, `aria-describedby` and `onblur` to spread. `field.id` and `field.errorsId` are the same on the server and in the browser.
+  - `form.errorSummary` lists every visible field message with its field's id and label. Labels come from the `labels` option, then the Schema `title` annotation, then the field's name. `form.summaryProps` marks the element that shows it.
+  - **Behaviour change:** after a failed submission, focus now moves to the first invalid field and the page scrolls to it. Choose with `focusOnError: "first-invalid" | "summary" | false` and `scrollToError: "smooth" | "auto" | false`; `focusOnError: false` restores the old behaviour. `form.focusErrors(node?)` does the same on demand, and `/kit`'s `enhanceForm` calls it.
+  - **Behaviour change:** when `onSubmit` cancels a form that `validate()` found invalid, the form counts as posted (`isPosted`), so its errors show through `visibleErrors`.
+  - `field.meta.status` and `form.statusAt(focus)` are `NotValidated`, `Validating`, `Valid` or `Invalid`.
+
+  Core:
+
+  - Add `Summary` (`make`, `fieldId`, `errorsId`, `labelOf`), `Field.titleAt`, `Controller.fieldStatus`, `Controller.isValidatingAt` and `Controller.refuse`. `ControllerState` gains `verdicts`.
+
+- befaade: Add file fields: allowed types, sizes and counts, checked in the browser before the upload.
+
+  Core:
+
+  - Add `FileField.make({ accept, maxSize })` and `FileField.many({ accept, maxSize, minItems, maxItems })`, and the check `FileField.isMimeType`. Constraints derive the input's `accept` from it.
+  - Add `State.withoutFiles`, which replaces each `File` with `{ name, size, type }` so a state can be serialised.
+  - **Behaviour change:** `FormData.formDataToObject` reads a file input with nothing chosen as absent, or as `[]` where the schema has a list. It was an empty, nameless `File`, which passed validation. A name posted once is read as a list of one where the schema reads only a list, so one file, or one option of a `<select multiple>`, no longer fails.
+  - When a server refuses a form, the controller keeps the files the user chose.
+  - Add `Constraints.hasFileInput`.
+
+  Svelte bindings:
+
+  - Add `form.files(focus)`: bind its `list` with `bind:files`, and read or change the files through `value`.
+  - `form.props`, `use:form.enhance` and `/kit`'s `enhanceForm` set `enctype="multipart/form-data"` on a form with file fields, and `enhance` logs a warning if the form names another.
+  - **Behaviour change:** `/kit`'s default `redact` replaces a posted file with `{ name, size, type }` instead of dropping it. A file left by your own `redact` is replaced too, where SvelteKit used to fail to serialise the answer.
+
+- f4d5e0e: `/kit`'s `formAction` and `runFormAction` take a `runtime`, so a command, a refinement or a schema can need services. `formAction` takes what `remoteForm` does (`{ run: () => managedRuntime }`, or `effect-sveltekit`'s `RequestRuntimeProvider`), and `runFormAction` a `ManagedRuntime`. It is required exactly when something needs a service. Its tracer and loggers apply to the whole action. Add the types `FormAction`, `EffectRunner`, `RequestRuntime`, `WithRuntime` and `NoRuntime`.
+- 59dfb52: Add `Controller`: a headless form holding the touched / dirty / tainted bookkeeping, mode-gated errors, per-row state remapping, async validation and submission lifecycle that used to live in the Svelte store. The store now projects it, with the same API. `Tainted` and `Submission` move to the core and stay exported from the Svelte bindings.
+
+  Fixes in the Svelte store:
+
+  - A mounted form in `onChange` mode no longer fails with `effect_update_depth_exceeded` on the first edit.
+  - `insertItem` keeps each row's server errors on its row. `insertItem`, `replaceItem` and `clearItems` now run the array's own change validators at once, as `append` and `removeItem` do.
+  - A change listener that writes to the form no longer stops the changed field's own validators from running.
+  - A changed `Date` or `File` counts as tainted.
+  - `isTainted` updates after a successful auto-submit, and an edit made while an `onChange` auto-submit was in flight is submitted afterwards.
+  - `reset` cancels a pending debounced validation.
+
+- d6d5ff1: Add multi-step forms, which validate a step at a time in the browser and on the server, with or without JavaScript.
+
+  Core:
+
+  - Add `FormBuilder.steps([{ id, fields }, …])`. `refine` and `refineEffect` can name the fields they read (`refine(["password", "confirm"], predicate)`), which decides the step they run in.
+  - Add `validateStep(step, input)` to the form `Form.fromBuilder` answers, and `submit(input)` and `steps` to every `Form`. Code that builds a `Form` by hand must add both.
+  - Add the `Steps` module, `State.atErrors`, and `step` on `FormState`.
+  - Add `next`, `back` and `stepsOf` to `Controller`.
+
+  Svelte bindings:
+
+  - Add `form.step`, `form.isLastStep`, `form.next()`, `form.back()`, `form.stepErrors(id)` and `form.stepInputs`. Submitting before the last step goes to the next one.
+  - `/kit`'s `formAction` answers a step before the last with the form at the next step, and runs the command only once the whole form is valid. `enhanceForm` changes step in the browser.
+
+- 73d79bf: Derive input types from the schema, and tie a form's errors to the browser's own validation.
+
+  Core:
+
+  - `constraintsFromSchema` now derives `type` (`number`, `checkbox`, `date`, `datetime-local`, `url`, `file`, and `email` / `url` / `date` / `time` from a `format` annotation) and `multiple`. Annotate a field with `formInput: { type, multiple, accept }` to choose for yourself.
+  - **Behaviour change:** spreading `field.constraints` now also sets `type`. A number with no usable step gets `step="any"`, so the browser accepts fractions. A boolean is `required` only as `Literal(true)`.
+  - Fix client validation of number inputs bound to a field that reads text (`FiniteFromString`): the bound number, or `null` once emptied, was rejected in the browser though the server accepted it. `FormData.readInputs` does the conversion.
+  - A field named after an attribute (`type`, `min`) is no longer mistaken for a constraint by `constraintAt`.
+  - Add `Controller.reportInput`, for what an input finds wrong with its text.
+
+  Svelte bindings:
+
+  - Add the attachments `form.validity({ report })` and `field.validity`. `"store"` turns what only the browser sees (`12e` in a number input) into the field's errors, `"native"` shows the field's errors in the browser's own bubble, and `"both"` is the default. `validityMessages` replaces the English messages.
+  - `field.attrs()` takes the input's type from the schema unless you pass one.
+
+- ae426eb: Support SvelteKit's remote forms.
+
+  Svelte bindings:
+
+  - Add `remoteForm(builder, run, options?)` in `/kit/RemoteForm`: a SvelteKit remote form over a builder. It decodes the post, runs the builder's `refineEffect` refinements and the command, and reports their issues on the fields. `runtime` takes a `ManagedRuntime`, or `effect-sveltekit`'s `RequestRuntimeProvider`.
+  - Add the store's `remote` option: `createForm(builder, { remote: createPost, defaults })` with `<form {...form.props}>` submits through SvelteKit, with and without JavaScript, and shows its issues as `serverErrors`.
+  - Add `form.nameAt(focus, type?)`, the `name` for an input.
+
+  Core:
+
+  - Add `FormData.readUnticked(data, schema)`, which reads an absent required boolean as `false`, since an unticked checkbox posts nothing.
+
+- f4d5e0e: Keep what a field's own validators say, and let a form be sent again after a server error.
+
+  - **Behaviour change:** `validate()` (and a `Controller`'s `advance` in a form without steps) answers whether the browser finds the form valid. A server error left from the last submission no longer makes it `false`, so `onSubmit: ({ cancel }) => { if (!form.validate()) cancel(); }` doesn't block the next attempt. `isValid` still counts both.
+  - Validating the whole form no longer drops the messages of per-field validators, which let a debounced `onChange` auto-submit send a value they refused. A validator that passes no longer hides the schema's message, or another validator's.
+  - An array edit moves per-field validator messages and dirty flags with their row, and the answer of an async validator about a row that has since moved is dropped.
+  - `ControllerState` gains `fieldFindings`.
+
+- dccdcb7: **Breaking:** export each module as a namespace, and from its own subpath, as the core does.
+
+  The root entry now exports `ClientValidate`, `EnhanceCore`, `EntityForm`, `FormStore`, `Listeners`, `SvelteKit` and `Tainted`, and `/kit` exports `ActionRedirect`, `CommandFailure`, `Enhance`, `FormAction`, `FormStateReaders`, `Pointer` and `Redact`. Only `createForm` (root) and `formAction` (`/kit`) stay exported by themselves.
+
+  To migrate, import a name from its module's subpath, or through the namespace:
+
+  ```ts
+  // Before
+  import {
+    applyActionResult,
+    defineEntityForm,
+    FormStore,
+  } from "@thomasfosterau/effect-forms-svelte";
+  import { enhanceForm, issuesFor } from "@thomasfosterau/effect-forms-svelte/kit";
+
+  // After
+  import { defineEntityForm } from "@thomasfosterau/effect-forms-svelte/EntityForm";
+  import { FormStore } from "@thomasfosterau/effect-forms-svelte/FormStore";
+  import { applyActionResult } from "@thomasfosterau/effect-forms-svelte/SvelteKit";
+  import { enhanceForm } from "@thomasfosterau/effect-forms-svelte/kit/Enhance";
+  import { issuesFor } from "@thomasfosterau/effect-forms-svelte/kit/FormStateReaders";
+  ```
+
+  | Entry  | Names                                                                                                                                      | Module             |
+  | ------ | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------ |
+  | root   | `FormStore`, `FieldHandle`, `refinementsOf` and the form option types                                                                      | `FormStore`        |
+  | root   | `defineEntityForm` and its entry types                                                                                                     | `EntityForm`       |
+  | root   | `applyActionResult`, `ServerActionResult`, `ServerStateTarget`                                                                             | `SvelteKit`        |
+  | root   | `changeEvents`, `dispatchChange` and the listener types                                                                                    | `Listeners`        |
+  | root   | `computeTainted`, `deepEqual`, `isAnyTainted`, `isTaintedAt`, `taintedLeafPaths`, `TaintedFields`                                          | `Tainted`          |
+  | root   | `validateData`, `validateField`                                                                                                            | `ClientValidate`   |
+  | root   | `objectToEntries`, `objectToFormData`, `isActionResponse`, `parseActionResult`, `resultToUpdate`, `computeDataApplication` and their types | `EnhanceCore`      |
+  | `/kit` | `runFormAction`, `idempotentCreate` and the action types                                                                                   | `FormAction`       |
+  | `/kit` | `jsonapiFailure`                                                                                                                           | `CommandFailure`   |
+  | `/kit` | `enhanceForm`, `EnhanceTarget`, `EnhancedFormProps`                                                                                        | `Enhance`          |
+  | `/kit` | `formStateOf`, `issuesFor`, `rootIssuesOf`, `valueOf`, `ActionFormState`                                                                   | `FormStateReaders` |
+  | `/kit` | `fieldFromPointer`, `pathFromPointer`                                                                                                      | `Pointer`          |
+  | `/kit` | `redactSensitive`                                                                                                                          | `Redact`           |
+  | `/kit` | `userFixableMessage`, `withFailureParams`                                                                                                  | `ActionRedirect`   |
+
+- d58a1ae: Return typed failures where the core used to throw or reject, trace the slow parts, and release a form's validator services.
+
+  **Breaking**
+
+  - `Command.createAdapter`, `Command.updateAdapter` and `Command.jsonRowsFromField` (and so an entity form's `adaptCreate` / `adaptUpdate`) return a `Result` instead of throwing on a malformed row list or structured field. The errors are now exported: `Command.InvalidJsonRowsError`, `Command.InvalidStructuredJsonError` and their union `Command.InvalidFieldPayload`. In an `Effect` command, replace `create(adaptCreate(input))` with `Effect.fromResult(adaptCreate(input)).pipe(Effect.flatMap(create))`; in a Promise command, `create(Result.getOrThrow(adaptCreate(input)))` throws as before. `AdaptOverrides` may still return a bare `TriState`, or now a `Result` of one.
+  - `FormData.requestToObject` returns an `Effect` failing with `UnreadableBody` instead of a rejecting Promise. Replace `await requestToObject(request)` with `yield* requestToObject(request)`, or `Effect.runPromise` at a Promise boundary.
+
+  **Added**
+
+  - Spans on `Form.validate`, async refinements, async field validators and controller submissions, named `effect-forms/<Module>.<function>`.
+
+  **Fixed**
+
+  - A `createForm` store releases its `layer` when the form unmounts, once any validator still using it has ended, and builds it again if the form is mounted again. Before, the layer's finalizers never ran.
+
+### Patch Changes
+
+- Updated dependencies [40bc178]
+- Updated dependencies [befaade]
+- Updated dependencies [f4d5e0e]
+- Updated dependencies [59dfb52]
+- Updated dependencies [d6d5ff1]
+- Updated dependencies [73d79bf]
+- Updated dependencies [ae426eb]
+- Updated dependencies [f4d5e0e]
+- Updated dependencies [d58a1ae]
+  - @thomasfosterau/effect-forms@0.9.0
+
 ## 0.8.2
 
 ### Patch Changes
