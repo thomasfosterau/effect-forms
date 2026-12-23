@@ -726,3 +726,70 @@ describe("validators bound to focuses", () => {
     expect(store.errorsAt((o) => o.key("author").key("name"))).toEqual(["Required"]);
   });
 });
+
+describe("a mounted form handles each change once", () => {
+  const rowsForm = Schema.Struct({
+    title: Schema.String.check(Schema.isMinLength(3)),
+    rows: Schema.Array(Schema.Struct({ name: Schema.String })),
+  });
+
+  it("validates in onChange mode as the user types, through set and through bound data", () => {
+    const store = createForm(
+      { schema: rowsForm, defaults: { title: "", rows: [] } },
+      { mode: { validation: "onChange" } },
+    );
+    const action = store.enhance(mount());
+    flushSync();
+
+    store.set((o) => o.key("title"), "ab");
+    flushSync();
+    expect(store.visibleErrorsAt((o) => o.key("title"))).toHaveLength(1);
+
+    store.data = { ...store.data, title: "abc" };
+    flushSync();
+    expect(store.visibleErrorsAt((o) => o.key("title"))).toEqual([]);
+    expect(store.isValid).toBe(true);
+
+    action.destroy();
+  });
+
+  it("keeps a field validator's message through the onChange validation of the same edit", () => {
+    const store = createForm(
+      { schema: rowsForm, defaults: { title: "", rows: [] } },
+      {
+        mode: { validation: "onChange" },
+        validators: (o) => [
+          Validate.on(o.key("title"), { onChange: (title) => title !== "taken" || "Taken" }),
+        ],
+      },
+    );
+    const action = store.enhance(mount());
+    flushSync();
+
+    store.set((o) => o.key("title"), "taken");
+    flushSync();
+    expect(store.visibleErrorsAt((o) => o.key("title"))).toEqual(["Taken"]);
+
+    action.destroy();
+  });
+
+  it("keeps a row's server error on the row when another is inserted above it", () => {
+    const store = createForm(
+      makeFormState<typeof rowsForm.Type>(
+        { title: "abc", rows: [{ name: "a" }, { name: "b" }, { name: "c" }] },
+        { errors: { rows: { "1": { name: ["Taken"] } } }, isPosted: true },
+      ),
+      { schema: rowsForm },
+    );
+    const action = store.enhance(mount());
+    flushSync();
+
+    store.insertItem((o) => o.key("rows"), 0, { name: "z" });
+    flushSync();
+    expect(store.errorsUnder((o) => o.key("rows"))).toEqual([
+      { path: [2, "name"], message: "Taken" },
+    ]);
+
+    action.destroy();
+  });
+});

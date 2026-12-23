@@ -3,7 +3,9 @@
  * rune-backed {@link FormStore}, seeded from defaults or hydrated from a
  * server {@link FormState}. `errors` merges server and client error trees
  * ({@link Errors.SourcedErrors}): a field's change clears only its own server
- * error. Async validators run as interruptible fibers, latest wins.
+ * error. The form's behaviour is the core's {@link
+ * module:effect-forms/Controller}; the store owns the live `data`, reports its
+ * changes to the controller, and projects the controller's state into runes.
  *
  * @module effect-forms-svelte/FormStore
  */
@@ -13,6 +15,7 @@
 // scripts; nothing inside this repo is meant to call them.
 import {
   Constraints,
+  Controller,
   Errors,
   Field,
   Focus,
@@ -23,12 +26,12 @@ import {
   Path,
   Result,
   State,
+  Submission,
   Validate,
 } from "@thomasfosterau/effect-forms";
 import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -36,28 +39,23 @@ import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
+import * as PubSub from "effect/PubSub";
 import * as R from "effect/Record";
-import * as Schema from "effect/Schema";
-import * as SchemaParser from "effect/SchemaParser";
+import type * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import { untrack } from "svelte";
 import { type Attachment, createAttachmentKey } from "svelte/attachments";
-import { validateData, validateField } from "./ClientValidate.ts";
+import { validateField } from "./ClientValidate.ts";
 import { detachedData } from "./DetachedData.svelte.ts";
 import {
-  computeDataApplication,
   type FormUpdate,
   isActionResponse,
   objectToFormData,
   parseActionResult,
-  resultToUpdate,
 } from "./EnhanceCore.ts";
 import { dispatchChange, type FieldListener, type FormListeners } from "./Listeners.ts";
-import {
-  computeTainted,
-  isAnyTainted,
-  isTaintedAt,
-  taintedLeafPaths,
-  type TaintedFields,
-} from "./Tainted.ts";
+import { computeTainted, isAnyTainted, isTaintedAt, type TaintedFields } from "./Tainted.ts";
 
 // Terse local aliases onto the namespaced core exports (the public API is
 // `import { Form, State, … } from "@thomasfosterau/effect-forms"`).
@@ -73,8 +71,9 @@ type LeafFormatter = Issues.LeafFormatter;
 export type FormMode = Mode.FormMode;
 /** A field's sync / async validators — see {@link module:effect-forms/Validate}. */
 export type FieldValidators<A, R = never> = Validate.FieldValidators<A, R>;
-const { clearSourceAt, emptySourced, hasErrors, mergeSourced, noErrors, replaceAt, setSourceAt } =
-  Errors;
+type SubmissionFailed = Submission.SubmissionFailed;
+const { mergeSourced, noErrors } = Errors;
+const { submissionFailed } = Submission;
 const { getAt } = Path;
 const makeForm = Form.make;
 
@@ -83,37 +82,12 @@ type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
 /**
  * A builder's `refineEffect` refinements as a whole-form client-side
- * validator: decode the live form data, run the refinements on the decoded
- * values, and answer their issues (none while the data doesn't decode).
+ * validator — see the core's {@link Controller.FormRefinements}.
  */
-export type FormRefinements<R> = (
-  data: Path.FormValue,
-) => Effect.Effect<ReadonlyArray<FormIssue>, never, R>;
+export type FormRefinements<R> = Controller.FormRefinements<R>;
 
-/**
- * The {@link FormRefinements} of `builder`, or `None` when it has no
- * `refineEffect` refinements. The refinements are typed against the builder's
- * *decoded* values, and the server (`Form.fromBuilder`) runs them on decoded
- * data, so the live (encoded) form data is decoded first; data that doesn't
- * decode runs no refinements, exactly as on the server.
- */
-export function refinementsOf<F extends FormFields, RefineR>(
-  builder: FormBuilder.FormBuilder<F, RefineR>,
-): Option.Option<FormRefinements<RefineR>> {
-  if (Arr.isReadonlyArrayEmpty(FormBuilder.asyncRefinements(builder))) return Option.none();
-  const decode = SchemaParser.decodeUnknownEffect(FormBuilder.buildSchema(builder), {
-    errors: "all",
-  });
-  return Option.some((data) =>
-    decode(data).pipe(
-      Effect.matchEffect({
-        onFailure: (): Effect.Effect<ReadonlyArray<FormIssue>, never, RefineR> =>
-          Effect.succeed([]),
-        onSuccess: (values) => FormBuilder.runAsyncRefinements(builder, values),
-      }),
-    ),
-  );
-}
+/** The {@link FormRefinements} of a builder — see the core's {@link Controller.refinementsOf}. */
+export const refinementsOf = Controller.refinementsOf;
 
 /**
  * Where a store method reads or writes: a {@link Focus} into the store's data
@@ -367,19 +341,9 @@ export type StoreOptions<S extends Validate.ServiceFreeSchema, A, Message, R = n
   R
 > & { readonly layer: Layer.Layer<R> };
 
-/**
- * A submission that produced no result: the `handler` / `submit` threw or
- * rejected, applying the result threw, or the default POST never got a
- * response. `message` is what `onError` reports.
- */
-class SubmissionFailed extends Schema.TaggedError<
-  SubmissionFailed,
-  { readonly brand: unique symbol }
->()("SubmissionFailed", { message: Schema.String }) {}
-
-/** Wrap whatever a submission step threw: an `Error` keeps its message. */
-const submissionFailed = (cause: unknown): SubmissionFailed =>
-  new SubmissionFailed({ message: P.isError(cause) ? cause.message : "Submission failed" });
+/** Run one of the caller's callbacks as a submission step: a throw fails the submission. */
+const attempt = (run: () => void): Effect.Effect<void, SubmissionFailed> =>
+  Effect.try({ try: run, catch: submissionFailed });
 
 /**
  * The default submission: POST `body` to `action` with `Accept:
@@ -424,11 +388,13 @@ const defaultSubmit = <A, Message>(
     Effect.provideService(HttpClient.TracerPropagationEnabled, false),
   );
 
-/** Whether `index` is a valid position in an array of `length`. */
-const inRange = (index: number, length: number): boolean => index >= 0 && index < length;
-
-/** A field trigger a validator or the revalidate mode reacts to. */
-type FieldTrigger = "change" | "blur";
+/**
+ * Where every store runs its controller and its default POST: `HttpClient` on
+ * the platform `fetch`. Kept apart from a store's own services, so an
+ * `HttpClient` the caller's `layer` gives its validators never redirects the
+ * POST.
+ */
+const storeRuntime = ManagedRuntime.make(FetchHttpClient.layer);
 
 /**
  * The spreadable `<form>` attributes {@link FormStore.props} answers: the
@@ -465,68 +431,42 @@ export class FormStore<
   /** How many times {@link FormStore.enhance}'s submit handler has actually attempted a submission. */
   submissionAttempts = $state(0);
 
-  /**
-   * The values sent by the last submission (for revert / changed-since-submit).
-   * Raw (never proxied): it is only ever replaced wholesale by a detached
-   * copy, so reading it yields that plain value.
-   */
+  // The controller's state, projected slice by slice so a reader reruns only
+  // when its slice changes. Each is an immutable value, hence `$state.raw`.
+  #initial: A;
   #lastSubmitted: Option.Option<A> = $state.raw(Option.none());
+  #clientErrors: FormErrors = $state.raw(noErrors);
+  #serverErrors: FormErrors = $state.raw(noErrors);
+  /** Blurred flags — see {@link FieldMeta.isBlurred}. */
+  #touched: Readonly<Record<string, boolean>> = $state.raw({});
   /**
-   * Per-field blurred flags, keyed by {@link Path.toString}. Drives `onBlur`
-   * display (via {@link shouldShowError}) and {@link FieldMeta.isBlurred}.
+   * Persistent dirty flags — see {@link FieldMeta.isDirty}. Only writes made
+   * through the store set them: mutating `data` directly
+   * (`bind:value={form.data.x}`, bypassing {@link FormStore.field}) never does.
    */
-  #touched: Partial<Record<string, boolean>> = $state({});
-  /**
-   * Per-field persistent dirty flags, keyed by {@link Path.toString}. Set once
-   * a field's value is changed away from its default via {@link set} or
-   * an array mutator (`append` / `removeItem` / `swap` / `move`), and never
-   * cleared except by {@link reset} — unlike {@link taintedAt}, a revert to the
-   * default value does not clear it. Backs {@link FieldMeta.isDirty}. Only
-   * tracks writes made through those methods — mutating `data` directly
-   * (`bind:value={form.data.x}`, bypassing {@link FormStore.field}) never marks
-   * a field dirty.
-   */
-  #dirtied: Partial<Record<string, boolean>> = $state({});
-  /** Parallel error trees — see {@link Errors.SourcedErrors}. `errors` is their merged view. */
-  #sourced: Errors.SourcedErrors = $state(emptySourced);
+  #dirtied: Readonly<Record<string, boolean>> = $state.raw({});
+  #validating: Readonly<Record<string, number>> = $state.raw({});
   /** Whether *any* validation (whole-form or per-field) has run yet — see {@link canSubmit}. */
   #hasValidated = $state(false);
-  /** Per-field / whole-form ("") async-validation-in-flight flags, keyed by `"<path>:<trigger>"` or `""`. */
-  #validating: Partial<Record<string, boolean>> = $state({});
-  /** Per-key run counter guarding `#validating` writes — see {@link FormStore.#runValidatorFiber}. */
-  #validatingGeneration: Record<string, number> = {};
-  /** The outcome of the last completed submission, for {@link isSubmitSuccessful}. */
   #lastSubmitOutcome: Option.Option<"success" | "failure"> = $state.raw(Option.none());
 
   readonly id: string;
-  /** The tainted baseline `tainted`/`isTainted` compare against — rebased on every successful submit. */
-  #initial: A;
   readonly #options: StoreOptions<S, A, Message, R>;
   readonly #mode: Mode.ParsedMode;
   readonly #attachmentKey = createAttachmentKey();
   readonly #runtime: ManagedRuntime.ManagedRuntime<R, never>;
-  /**
-   * The submission boundary: `HttpClient` on the platform `fetch`, kept apart
-   * from {@link FormStore.#runtime} so an `HttpClient` the caller's `layer`
-   * gives its validators never redirects the default POST. Built on the first
-   * submit.
-   */
-  readonly #submitRuntime = ManagedRuntime.make(FetchHttpClient.layer);
+  readonly #controller: Controller.FormController<A, Message>;
+  /** The controller state last projected. */
+  #projected: Controller.ControllerState<A, Message>;
+  /** The controller's copy of what `data` holds: any other value there replaces `data`. */
+  #handedOver: A;
+  #isFollowing = false;
   #autoSubmitNode: Option.Option<HTMLFormElement> = Option.none();
-  #validateTimer: Option.Option<ReturnType<typeof setTimeout>> = Option.none();
-  /** Per-field-listener debounce timers, keyed by `"change:<path>"` / `"blur:<path>"`. */
-  #listenerTimers: Record<string, ReturnType<typeof setTimeout>> = {};
-  /** Per-field validators, keyed by {@link Path.toString} of their path; seeded from `options.validators`. */
-  #fieldValidators: Record<string, Validate.BoundFieldValidators<A, R>>;
-  /** In-flight async-validator fibers, keyed by `"<path>:<trigger>"` (fields) or `""` (whole-form `refineEffect`). */
-  #fibers: Record<string, Fiber.Fiber<unknown>> = {};
-  /** The error paths the last `refineEffect` run set, so the next run can clear exactly those before merging fresh ones. */
-  #lastRefinementPaths: FormPath[] = [];
-  /** The data snapshot the field-tracking watcher last diffed against. */
-  #previousData: A;
 
   /** The runtime error tree behind {@link errors}: server errors merged with client errors. */
-  readonly #mergedErrors: FormErrors = $derived(mergeSourced(this.#sourced));
+  readonly #mergedErrors: FormErrors = $derived(
+    mergeSourced({ client: this.#clientErrors, server: this.#serverErrors }),
+  );
   /**
    * The current nested error tree (server errors merged with client errors),
    * as the plain JSON `FormErrors` it is. Read one field's messages with
@@ -534,9 +474,9 @@ export class FormStore<
    */
   readonly errors: FormErrors = $derived(this.#mergedErrors);
   /** Client-side-sourced errors only (schema, per-field validators, `refineEffect`). */
-  readonly clientErrors: FormErrors = $derived(this.#sourced.client);
+  readonly clientErrors: FormErrors = $derived(this.#clientErrors);
   /** Server-sourced errors only (the last submission's response). */
-  readonly serverErrors: FormErrors = $derived(this.#sourced.server);
+  readonly serverErrors: FormErrors = $derived(this.#serverErrors);
   /**
    * The form-level messages: the ones attached to the form as a whole (the
    * error tree's root `_errors` — a 409, a rejected command, a cross-field
@@ -546,7 +486,7 @@ export class FormStore<
     Option.getOrElse(Errors.getError(this.#mergedErrors, []), () => []),
   );
   /** Whether any async field validator or `refineEffect` run is currently in flight. */
-  readonly isValidating: boolean = $derived(Arr.some(R.values(this.#validating), Boolean));
+  readonly isValidating: boolean = $derived(!R.isEmptyReadonlyRecord(this.#validating));
   /** Whether the form has ever been submitted (attempted). */
   readonly isSubmitted: boolean = $derived(this.submissionAttempts > 0);
   /** Whether the most recently *completed* submission succeeded. `false` before any submit completes. */
@@ -563,6 +503,12 @@ export class FormStore<
     !this.submitting && !this.isValidating && (!this.#hasValidated || this.isValid),
   );
 
+  /**
+   * `data` as the plain value the controller holds. Derived, so an event that
+   * follows no write costs no copy, and the change watcher sees the very value
+   * an edit handed over.
+   */
+  readonly #snapshot: A = $derived.by(() => this.#detachedData());
   /** The tainted-field tree, re-derived as `data` changes. */
   readonly tainted: TaintedFields = $derived.by(() => computeTainted(this.#initial, this.data));
   /** Whether any field has been changed since the form was seeded. */
@@ -583,17 +529,25 @@ export class FormStore<
    * `Layer.empty` when `R` is `never`.
    */
   constructor(initial: FormState<A, Message>, options: StoreOptions<S, A, Message, R>) {
+    const seed = structuredClone(initial.data);
     this.data = $state(structuredClone(initial.data));
     this.id = initial.id;
-    this.#initial = structuredClone(initial.data);
-    this.#previousData = structuredClone(initial.data);
     this.#options = options;
     this.#mode = Mode.parse(options.mode);
     this.#runtime = ManagedRuntime.make(options.layer);
-    this.#fieldValidators = R.fromEntries(
-      Arr.map(options.validators?.(this.root) ?? [], (bound) => [Path.toString(bound.path), bound]),
+    // The scope is never closed: `destroy` cancels what runs in it, and the
+    // form may be mounted again.
+    this.#controller = storeRuntime.runSync(
+      Controller.make<A, Message>(
+        { ...initial, data: seed, errors: initial.errors ?? noErrors },
+        this.#controllerOptions(options),
+      ).pipe(Scope.provide(Scope.makeUnsafe())),
     );
-    this.#sourced = { client: noErrors, server: initial.errors ?? noErrors };
+    const state = SubscriptionRef.getUnsafe(this.#controller.state);
+    this.#projected = state;
+    this.#handedOver = seed;
+    this.#initial = $state.raw(seed);
+    this.#serverErrors = state.errors.server;
     this.message = initial.message;
     // The `{ schema, defaults }` overload always arrives with `constraints`
     // already derived (via the core's `Form.make`); the `FormState`-hydration
@@ -604,12 +558,130 @@ export class FormStore<
       (options.schema ? Constraints.constraintsFromSchema(options.schema) : {});
     this.isPosted = initial.isPosted;
     this.isValid = initial.isValid;
-    // `canSubmit` treats "never validated" as presumptively valid (a pristine
-    // form isn't guilty until proven so); hydrating from a `isPosted` state
-    // means something already *has* judged it, so `isValid` must be trusted
-    // from the start — otherwise a server-rejected `FormState` briefly (or
-    // permanently, if nothing re-triggers validation) reports `canSubmit: true`.
-    this.#hasValidated = initial.isPosted;
+    this.#hasValidated = state.hasValidated;
+  }
+
+  /** The controller's options: the store's own, with the validators' services provided. */
+  #controllerOptions(options: StoreOptions<S, A, Message, R>): Controller.ControllerOptions<A> {
+    const { schema, mode, refinements, validationFormat, resetForm, delayMs } = options;
+    const controllerOptions: Mutable<Controller.ControllerOptions<A>> = {
+      validators: Arr.map(options.validators?.(this.root) ?? [], (bound) =>
+        this.#withServices(bound),
+      ),
+      onAutoSubmit: Effect.sync(() => {
+        this.#project();
+        this.#autoSubmit();
+      }),
+    };
+    if (schema !== undefined) controllerOptions.schema = schema;
+    if (mode !== undefined) controllerOptions.mode = mode;
+    if (validationFormat !== undefined) controllerOptions.validationFormat = validationFormat;
+    if (resetForm !== undefined) controllerOptions.resetForm = resetForm;
+    if (delayMs !== undefined) controllerOptions.delay = Duration.millis(delayMs);
+    if (refinements !== undefined) {
+      controllerOptions.refinements = (data) => this.#provided(refinements(data));
+    }
+    return controllerOptions;
+  }
+
+  /** `effect` with the services of `options.layer`, which is built on the first such run. */
+  #provided<T>(effect: Effect.Effect<T, never, R>): Effect.Effect<T> {
+    return Effect.flatMap(this.#runtime.contextEffect, (services) =>
+      Effect.provide(effect, services),
+    );
+  }
+
+  /** `bound` with its async validators' services provided. */
+  #withServices(bound: Validate.BoundFieldValidators<A, R>): Validate.BoundFieldValidators<A> {
+    return {
+      path: bound.path,
+      resolve: (trigger, data) => {
+        const run = bound.resolve(trigger, data);
+        return { sync: run.sync, async: Option.map(run.async, (effect) => this.#provided(effect)) };
+      },
+    };
+  }
+
+  /** Dispatch `event` and project the state it leaves. */
+  #dispatch(event: Controller.FieldEvent<A, Message>): void {
+    this.#follow();
+    storeRuntime.runSync(this.#controller.dispatch(event));
+    this.#project();
+  }
+
+  /** From the first event on, project what the controller's own fibers change. */
+  #follow(): void {
+    if (this.#isFollowing) return;
+    this.#isFollowing = true;
+    const { pubsub } = this.#controller.state;
+    storeRuntime.runFork(
+      Effect.scoped(
+        Effect.flatMap(PubSub.subscribe(pubsub), (changes) =>
+          Effect.forever(
+            Effect.andThen(
+              PubSub.takeAll(changes),
+              Effect.sync(() => this.#project()),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /** Copy what changed in the controller's state into the runes. */
+  #project(): void {
+    const last = this.#projected;
+    const next = SubscriptionRef.getUnsafe(this.#controller.state);
+    if (next === last) return;
+    this.#projected = next;
+    if (next.data !== this.#handedOver) {
+      this.#handedOver = next.data;
+      this.data = structuredClone(next.data);
+    }
+    this.#initial = next.initial;
+    this.#lastSubmitted = next.lastSubmitted;
+    this.#clientErrors = next.errors.client;
+    this.#serverErrors = next.errors.server;
+    this.#touched = next.touched;
+    this.#dirtied = next.dirtied;
+    this.#validating = next.validating;
+    this.#hasValidated = next.hasValidated;
+    this.#lastSubmitOutcome = next.lastSubmitOutcome;
+    this.#projectPublic(last, next);
+  }
+
+  /** The assignable members: one the app has set itself stays until the controller's changes. */
+  #projectPublic(
+    last: Controller.ControllerState<A, Message>,
+    next: Controller.ControllerState<A, Message>,
+  ): void {
+    if (next.message !== last.message) this.message = Option.getOrUndefined(next.message);
+    if (next.isValid !== last.isValid) this.isValid = next.isValid;
+    if (next.isPosted !== last.isPosted) this.isPosted = next.isPosted;
+    if (next.submitting !== last.submitting) this.submitting = next.submitting;
+    if (next.delayed !== last.delayed) this.delayed = next.delayed;
+    if (next.submissionAttempts !== last.submissionAttempts) {
+      this.submissionAttempts = next.submissionAttempts;
+    }
+  }
+
+  /** The live `data` as a plain value, recorded as what the controller is about to hold. */
+  #handOver(): A {
+    this.#handedOver = this.#snapshot;
+    return this.#handedOver;
+  }
+
+  /**
+   * Apply `edit` to the live `data`, then hand the controller the outcome. The
+   * edit runs on the `$state` proxy itself, so the untouched rows keep their
+   * identity (and their DOM).
+   */
+  #edit(edit: Controller.Edited<A>): void {
+    const applied = edit.apply(this.data);
+    if (Option.isNone(applied)) return;
+    this.data = applied.value.data;
+    const data = this.#handOver();
+    this.#dispatch({ ...edit, apply: () => Option.some({ ...applied.value, data }) });
   }
 
   /**
@@ -666,8 +738,11 @@ export class FormStore<
 
   /** Whether the async validator(s) of the field `at` names are currently running. */
   isValidatingAt<V>(at: At<A, V>): boolean {
-    const key = Path.toString(this.#pathOf(at));
-    return this.#validating[`${key}:change`] === true || this.#validating[`${key}:blur`] === true;
+    const path = this.#pathOf(at);
+    return (
+      this.#validating[Controller.validatorKey(path, "change")] !== undefined ||
+      this.#validating[Controller.validatorKey(path, "blur")] !== undefined
+    );
   }
 
   /**
@@ -678,22 +753,13 @@ export class FormStore<
    */
   setFieldValidators<V>(at: At<A, V>, validators: FieldValidators<NoInfer<V>, R>): void {
     const bound = Validate.on(resolveAt(at, this.root), validators);
-    this.#fieldValidators = { ...this.#fieldValidators, [Path.toString(bound.path)]: bound };
+    storeRuntime.runSync(this.#controller.setFieldValidators(this.#withServices(bound)));
   }
 
   /** Re-validate the whole form against the schema (if one was supplied), plus a builder's `refineEffect` refinements. */
   validate(): boolean {
-    if (this.#options.schema) {
-      const clientErrors = validateData(
-        this.#options.schema,
-        this.data,
-        this.#options.validationFormat,
-      );
-      this.#sourced = { ...this.#sourced, client: clientErrors };
-      this.#hasValidated = true;
-      this.#recomputeValid();
-    }
-    this.#runRefineEffect();
+    this.#dispatch(Controller.adopt(this.#handOver()));
+    this.#dispatch(Controller.validate);
     return this.isValid;
   }
 
@@ -724,49 +790,17 @@ export class FormStore<
    * change validators. Bind directly to `data` otherwise.
    */
   set<V>(at: At<A, V>, value: NoInfer<V>): void {
-    const focus = resolveAt(at, this.root);
-    this.data = focus.replace(value, this.data);
-    this.#afterWrite(focus.path);
-  }
-
-  /** The bookkeeping after a write at `path`: dirty flag, field-change snapshot, change validators. */
-  #afterWrite(path: FormPath): void {
-    this.#markDirty(path);
-    this.#previousData = this.#detachedData();
-    this.#onFieldChanged(path);
+    this.#edit(Controller.set(resolveAt(at, this.root), value));
   }
 
   /** Mark the field `at` names touched (defaults to `true`) — drives `onBlur` display. */
   setTouched<V>(at: At<A, V>, touched = true): void {
-    this.#setTouchedAt(this.#pathOf(at), touched);
-  }
-
-  #setTouchedAt(path: FormPath, touched: boolean): void {
-    this.#touched = { ...this.#touched, [Path.toString(path)]: touched };
+    this.#dispatch(Controller.touch(resolveAt(at, this.root), touched));
   }
 
   /** Whether the field `at` names has been touched (blurred). */
   isTouchedAt<V>(at: At<A, V>): boolean {
-    return this.#isTouchedAtPath(this.#pathOf(at));
-  }
-
-  #isTouchedAtPath(path: FormPath): boolean {
-    return this.#touched[Path.toString(path)] === true;
-  }
-
-  /**
-   * Once a change away from the default at `path` is seen (per the current
-   * `data`, against the tainted tree), sticks until {@link reset}. Called after
-   * `data` has already been updated, by every method that writes it
-   * (`set` and the array mutators below) — writing `data` directly
-   * (`bind:value={form.data.x}`) bypasses this, same as it bypasses `tainted`
-   * recomputing off anything but `data` itself would.
-   */
-  #markDirty(path: FormPath): void {
-    const key = Path.toString(path);
-    if (!this.#dirtied[key] && isTaintedAt(this.tainted, path)) {
-      this.#dirtied = { ...this.#dirtied, [key]: true };
-    }
+    return this.#touched[Path.toString(this.#pathOf(at))] === true;
   }
 
   /** Whether the field `at` names was ever changed away from its default — see {@link FieldMeta.isDirty}. */
@@ -802,41 +836,38 @@ export class FormStore<
    * the last submit).
    */
   handleBlur<V>(at: At<A, V>): void {
-    const path = this.#pathOf(at);
-    this.#setTouchedAt(path, true);
-    this.#onFieldBlurred(path);
-    const key = Path.toString(path);
-    const field = this.#options.listeners?.fields?.[key];
-    if (field?.onBlur) {
-      // Capture the value at blur time, not at timer-fire time — otherwise a
-      // debounced listener would report whatever the field holds *now*, not
-      // what it held when it was blurred.
-      const value = getAt(this.data, path);
-      this.#scheduleListener(`blur:${key}`, () => field.onBlur?.({ path, value }), field.debounce);
-    }
-    if (this.#mode.validation === "onBlur") {
-      this.validate();
-      if (this.#mode.autoSubmit && this.isValid && this.#hasUnsubmittedChanges())
-        this.#autoSubmit();
-    }
+    const focus = resolveAt(at, this.root);
+    this.#dispatch(Controller.adopt(this.#handOver()));
+    this.#dispatch(Controller.blur(focus, this.#blurListener(focus.path)));
   }
 
-  /** Run `run` now, or after `debounce` (per-key timer, replacing any pending run for that key). */
+  /** The `onBlur` listener run for a blur at `path`, then the data as it left it. */
+  #blurListener(path: FormPath): Effect.Effect<void> {
+    const key = Path.toString(path);
+    const field = this.#options.listeners?.fields?.[key];
+    if (!field?.onBlur) return Effect.void;
+    return Effect.suspend(() => {
+      // Capture the value at blur time, not when the debounce ends — otherwise
+      // the listener would report whatever the field holds *now*, not what it
+      // held when it was blurred.
+      const value = getAt(this.data, path);
+      this.#scheduleListener(`blur:${key}`, () => field.onBlur?.({ path, value }), field.debounce);
+      return this.#controller.dispatch(Controller.adopt(this.#handOver()));
+    });
+  }
+
+  /** Run `run` now, or after `debounce`, replacing any run still pending for `key`. */
   #scheduleListener(key: string, run: () => void, debounce?: Duration.Input): void {
     if (debounce === undefined) {
       run();
       return;
     }
-    clearTimeout(this.#listenerTimers[key]);
-    this.#listenerTimers[key] = setTimeout(() => {
-      delete this.#listenerTimers[key];
-      run();
-    }, Duration.toMillis(debounce));
+    storeRuntime.runSync(this.#controller.schedule(`listener:${key}`, debounce, Effect.sync(run)));
   }
 
   /**
    * The listeners table to dispatch change events against, with each field's
-   * `onChange` wrapped in this store's own debounce timer — or `None` if
+   * `onChange` wrapped in its debounce — or `None` if
    * nothing is configured to consume a change (an `onMount`-only config, say),
    * so the deep watcher can skip diffing the data tree entirely. Built once
    * per {@link enhance} call rather than per change, since the listener table
@@ -868,25 +899,17 @@ export class FormStore<
   }
 
   /**
-   * Whether there are edits worth auto-submitting: before any submit, any
-   * change from the seeded values; afterwards, any change since the last
-   * submission. Stops `autoSubmit` from re-posting server-echoed data in a loop.
-   */
-  #hasUnsubmittedChanges(): boolean {
-    return Option.isNone(this.#lastSubmitted) ? this.isTainted : this.hasChangedSinceSubmit;
-  }
-
-  /**
    * Whether an error on the field `at` names should be shown yet, per the
    * validation mode: always after a submit; in `onChange` once the field is
    * tainted; in `onBlur` once it is touched; never in `onSubmit` before
    * posting.
    */
   shouldShowError<V>(at: At<A, V>): boolean {
-    if (this.isPosted) return true;
-    if (this.#mode.validation === "onChange") return this.taintedAt(at);
-    if (this.#mode.validation === "onBlur") return this.isTouchedAt(at);
-    return false;
+    return Controller.shouldShowError(this.#mode, {
+      isPosted: this.isPosted,
+      isTainted: () => this.taintedAt(at),
+      isTouched: () => this.isTouchedAt(at),
+    });
   }
 
   /** The messages on the field `at` names, but only when {@link shouldShowError} allows it. */
@@ -905,30 +928,13 @@ export class FormStore<
     return this.#defaultItem(this.#pathOf(at));
   }
 
-  /** Write `next` (computed from the current array) to the array `focus` names, then the write bookkeeping. */
-  #writeArray<E>(
-    focus: Focus.Focus<A, ReadonlyArray<E>>,
-    next: (current: ReadonlyArray<E>) => ReadonlyArray<E>,
-  ): void {
-    this.data = focus.modify(next)(this.data);
-    this.#markDirty(focus.path);
-  }
-
-  /** The array `focus` names (empty when it finds none). */
-  #arrayAt<E>(focus: Focus.Focus<A, ReadonlyArray<E>>): ReadonlyArray<E> {
-    return Option.getOrElse(focus.getOption(this.data), (): ReadonlyArray<E> => []);
-  }
-
   /**
    * Append `value` to the array `at` names (see {@link blankItemAt} for a
    * schema-derived blank). The field must be a `ReadonlyArray`, as every
    * schema-derived array is; a mutable `T[]` field does not fit.
    */
   append<E>(at: At<A, ReadonlyArray<E>>, value: NoInfer<E>): void {
-    const focus = resolveAt(at, this.root);
-    this.#writeArray(focus, (current) => [...current, value]);
-    this.#previousData = this.#detachedData();
-    this.#onFieldChanged(focus.path);
+    this.#edit(Controller.append(resolveAt(at, this.root), value));
   }
 
   /**
@@ -937,15 +943,7 @@ export class FormStore<
    * items — and their per-index touched flags / errors — up by one.
    */
   insertItem<E>(at: At<A, ReadonlyArray<E>>, index: number, value: NoInfer<E>): void {
-    const focus = resolveAt(at, this.root);
-    const length = this.#arrayAt(focus).length;
-    const position = Math.max(0, Math.min(Number.isFinite(index) ? index : length, length));
-    this.#writeArray(focus, (current) => [
-      ...current.slice(0, position),
-      value,
-      ...current.slice(position),
-    ]);
-    this.#remapArrayIndices(focus.path, Path.insertAt(position));
+    this.#edit(Controller.insertItem(resolveAt(at, this.root), index, value));
   }
 
   /**
@@ -954,17 +952,12 @@ export class FormStore<
    * indices are untouched.
    */
   replaceItem<E>(at: At<A, ReadonlyArray<E>>, index: number, value: NoInfer<E>): void {
-    const focus = resolveAt(at, this.root);
-    if (!inRange(index, this.#arrayAt(focus).length)) return;
-    this.#writeArray(focus, (current) => current.map((item, i) => (i === index ? value : item)));
-    this.#remapArrayIndices(focus.path, Path.replaceAt(index));
+    this.#edit(Controller.replaceItem(resolveAt(at, this.root), index, value));
   }
 
   /** Remove every item from the array `at` names, dropping all of its per-index state. */
   clearItems<E>(at: At<A, ReadonlyArray<E>>): void {
-    const focus = resolveAt(at, this.root);
-    this.#writeArray(focus, (): ReadonlyArray<E> => []);
-    this.#remapArrayIndices(focus.path, Path.clearAll);
+    this.#edit(Controller.clearItems(resolveAt(at, this.root)));
   }
 
   /**
@@ -973,69 +966,22 @@ export class FormStore<
    * following their row.
    */
   removeItem<E>(at: At<A, ReadonlyArray<E>>, index: number): void {
-    const focus = resolveAt(at, this.root);
-    if (!inRange(index, this.#arrayAt(focus).length)) return;
-    this.#writeArray(focus, (current) => current.filter((_, i) => i !== index));
-    this.#remapArrayIndices(focus.path, Path.removeAt(index));
-    this.#previousData = this.#detachedData();
-    this.#onFieldChanged(focus.path);
+    this.#edit(Controller.removeItem(resolveAt(at, this.root), index));
   }
 
   /** Swap two items in the array `at` names, swapping their per-index touched flags / errors too. */
   swap<E>(at: At<A, ReadonlyArray<E>>, indexA: number, indexB: number): void {
-    const focus = resolveAt(at, this.root);
-    const length = this.#arrayAt(focus).length;
-    if (!inRange(indexA, length) || !inRange(indexB, length) || indexA === indexB) return;
-    this.#writeArray(focus, (current) =>
-      current.map((item, i) =>
-        i === indexA
-          ? Arr.getUnsafe(current, indexB)
-          : i === indexB
-            ? Arr.getUnsafe(current, indexA)
-            : item,
-      ),
-    );
-    this.#remapArrayIndices(focus.path, Path.swapAt(indexA, indexB));
-    this.#previousData = this.#detachedData();
-    this.#onFieldChanged(focus.path);
+    this.#edit(Controller.swap(resolveAt(at, this.root), indexA, indexB));
   }
 
   /** Move the item at `from` to `to` within the array `at` names, carrying its per-index state along. */
   move<E>(at: At<A, ReadonlyArray<E>>, from: number, to: number): void {
-    const focus = resolveAt(at, this.root);
-    const length = this.#arrayAt(focus).length;
-    if (!inRange(from, length) || to < 0 || to >= length || from === to) return;
-    this.#writeArray(focus, (current) => {
-      const rest = current.filter((_, i) => i !== from);
-      return [...rest.slice(0, to), Arr.getUnsafe(current, from), ...rest.slice(to)];
-    });
-    this.#remapArrayIndices(focus.path, Path.moveAt(from, to));
-    this.#previousData = this.#detachedData();
-    this.#onFieldChanged(focus.path);
-  }
-
-  /**
-   * Remap the per-index touched flags and errors under the array at `path`
-   * through `map`, so state recorded against a row follows it through an
-   * index-shifting mutation. See {@link Path.IndexMap}.
-   */
-  #remapArrayIndices(path: FormPath, map: Path.IndexMap): void {
-    const sourced = this.#sourcedSnapshot();
-    this.#sourced = {
-      client: Errors.remapIndices(sourced.client, path, map),
-      server: Errors.remapIndices(sourced.server, path, map),
-    };
-    this.#touched = Path.remapKeyedRecord(this.#touched, path, map);
+    this.#edit(Controller.move(resolveAt(at, this.root), from, to));
   }
 
   /** Revert `data` to the values sent by the last submission (no-op before any submit). */
   revertToLastSubmit(): void {
-    if (Option.isNone(this.#lastSubmitted)) return;
-    // `#lastSubmitted` is `$state.raw`, so this is the plain value, which
-    // `structuredClone` accepts (a deep-`$state` proxy it would reject).
-    this.data = structuredClone(this.#lastSubmitted.value);
-    this.#previousData = this.#detachedData();
-    this.#sourced = emptySourced;
+    this.#dispatch(Controller.revert);
   }
 
   /**
@@ -1060,242 +1006,15 @@ export class FormStore<
     void this.#runSubmit(this.#autoSubmitNode.value);
   }
 
-  /** Debounced (in `onChange`) whole-form validation, auto-submitting when valid. */
-  #scheduleValidation(): void {
-    const run = (): void => {
-      this.validate();
-      if (this.#mode.autoSubmit && this.isValid && this.#hasUnsubmittedChanges())
-        this.#autoSubmit();
-    };
-    const ms = Option.getOrElse(this.#mode.debounce, () => 0);
-    if (ms > 0) {
-      this.#clearValidateTimer();
-      this.#validateTimer = Option.some(setTimeout(run, ms));
-    } else {
-      run();
-    }
-  }
-
-  /** Cancel the pending debounced whole-form validation, if any. */
-  #clearValidateTimer(): void {
-    if (Option.isSome(this.#validateTimer)) clearTimeout(this.#validateTimer.value);
-    this.#validateTimer = Option.none();
-  }
-
-  #recomputeValid(): void {
-    this.isValid = !hasErrors(mergeSourced(this.#sourced));
-  }
-
-  /**
-   * A plain (non-`$state`-proxy) snapshot of `#sourced`. `clearSourceAt` /
-   * `setSourceAt` / `replaceAt` in the framework-neutral core `structuredClone`
-   * their `errors` argument — which throws `DataCloneError` on a live Svelte
-   * `$state` proxy — so anywhere `#sourced` (or one of its two branches) feeds
-   * one of those calls, snapshot it first.
-   */
-  #sourcedSnapshot(): Errors.SourcedErrors {
-    // `$state.snapshot` of that plain tree is a deep copy of the same shape.
-    return $state.snapshot(this.#sourced);
-  }
-
-  /** Whether {@link Mode.ParsedMode.revalidate} names this field trigger. */
-  #revalidatesOn(trigger: FieldTrigger): boolean {
-    if (this.#mode.revalidate === "never") return false;
-    return this.#mode.revalidate === "onChange" ? trigger === "change" : trigger === "blur";
-  }
-
-  /** Interrupt (fire-and-forget) any fiber running under `key`, if one is in flight. */
-  #interruptFiber(key: string): void {
-    const previous = this.#fibers[key];
-    if (previous) this.#runtime.runFork(Fiber.interrupt(previous));
-    delete this.#fibers[key];
-  }
-
-  /**
-   * Fork `effect` under `key` as an interrupt-on-supersede fiber, toggling
-   * `#validating[key]` for its duration: any fiber already running under
-   * `key` is interrupted first (this — not a timer — is what gives "latest
-   * wins"; see {@link Validate.runAsyncFieldValidator}). The old and new
-   * fiber's `#validating` writes are guarded by a per-key generation counter
-   * — the interrupt {@link FormStore.#interruptFiber} forks is fire-and-forget, so the
-   * *old* fiber's `Effect.ensuring` finalizer can run after the *new* one has
-   * already flipped `#validating[key]` back to `true`; without the guard that
-   * finalizer would clear it while the new run is still genuinely in flight.
-   */
-  #runValidatorFiber(key: string, effect: Effect.Effect<unknown, never, R>): void {
-    this.#interruptFiber(key);
-    const generation = (this.#validatingGeneration[key] ?? 0) + 1;
-    this.#validatingGeneration[key] = generation;
-    this.#validating = { ...this.#validating, [key]: true };
-
-    const program = effect.pipe(
-      Effect.ensuring(
-        Effect.sync(() => {
-          if (this.#validatingGeneration[key] === generation) {
-            this.#validating = { ...this.#validating, [key]: false };
-          }
-        }),
-      ),
-    );
-
-    this.#fibers[key] = this.#runtime.runFork(program);
-  }
-
-  /**
-   * Handle a field's value actually changing: the field's server-sourced
-   * error (if any) is superseded — clear it — then run whichever validators
-   * apply for the `"change"` trigger.
-   */
-  #onFieldChanged(path: FormPath): void {
-    this.#sourced = clearSourceAt(this.#sourcedSnapshot(), "server", path);
-    this.#runFieldTrigger(path, "change");
-    this.#recomputeValid();
-  }
-
-  /** Handle a field losing focus: run whichever validators apply for the `"blur"` trigger. */
-  #onFieldBlurred(path: FormPath): void {
-    this.#runFieldTrigger(path, "blur");
-    this.#recomputeValid();
-  }
-
-  /**
-   * Run `path`'s sync + async validators for `trigger` (resolved by its
-   * `Validate.on` binding, against the current data). When no sync validator
-   * applies, falls back to a whole-schema {@link validateField} re-run once
-   * the form has been posted and {@link Mode.ParsedMode.revalidate} names
-   * this trigger — the "fixing a field clears its error without a resubmit"
-   * behaviour.
-   */
-  #runFieldTrigger(path: FormPath, trigger: FieldTrigger): void {
-    const bound = this.#fieldValidators[Path.toString(path)];
-    const run: Validate.FieldRun<R> =
-      bound === undefined
-        ? { sync: Option.none(), async: Option.none() }
-        : bound.resolve(trigger, this.data);
-
-    if (Option.isSome(run.sync)) {
-      this.#setClientMessagesAt(path, run.sync.value);
-      this.#hasValidated = true;
-    } else if (this.#shouldFallBackToRevalidate(trigger)) {
-      this.#applyRevalidateFallback(path);
-    }
-
-    if (Option.isSome(run.async)) {
-      this.#hasValidated = true;
-      this.#runAsyncFieldValidator(path, trigger, run.async.value);
-    }
-  }
-
-  /** Whether, absent a registered validator, a whole-schema fallback revalidation applies for `trigger`. */
-  #shouldFallBackToRevalidate(trigger: FieldTrigger): boolean {
-    return this.isPosted && this.#revalidatesOn(trigger) && this.#options.schema !== undefined;
-  }
-
-  /** Re-run the whole-schema client validation and adopt just `path`'s messages. */
-  #applyRevalidateFallback(path: FormPath): void {
-    this.#sourced = setSourceAt(
-      this.#sourcedSnapshot(),
-      "client",
-      path,
-      this.#validateFieldAt(path),
-    );
-    this.#hasValidated = true;
-  }
-
-  /** Replace `path`'s client messages with `issues`' messages (folding {@link FormIssue}s at the field's own path). */
-  #setClientMessagesAt(path: FormPath, issues: ReadonlyArray<FormIssue>): void {
-    this.#sourced = setSourceAt(
-      this.#sourcedSnapshot(),
-      "client",
-      path,
-      issues.map((issue) => issue.message),
-    );
-  }
-
-  /**
-   * Run `path`'s `trigger` async validator run (debounce included) as an
-   * interrupt-on-supersede fiber (via {@link FormStore.#runValidatorFiber}) —
-   * the result (unless the fiber is itself later interrupted) replaces the
-   * field's client messages.
-   */
-  #runAsyncFieldValidator(
-    path: FormPath,
-    trigger: FieldTrigger,
-    run: Effect.Effect<ReadonlyArray<FormIssue>, never, R>,
-  ): void {
-    const fiberKey = `${Path.toString(path)}:${trigger}`;
-    this.#runValidatorFiber(
-      fiberKey,
-      run.pipe(
-        Effect.tap((issues) =>
-          Effect.sync(() => {
-            this.#setClientMessagesAt(path, issues);
-            this.#recomputeValid();
-          }),
-        ),
-      ),
-    );
-  }
-
-  /**
-   * Run the builder's `refineEffect` refinements (client-side, when the form
-   * was seeded from a {@link FormBuilder}) as a whole-form async validator —
-   * interrupt-on-supersede, same as a field's async validator (see {@link
-   * FormStore.#runValidatorFiber}). The previous run's issue *paths* are
-   * cleared before the fresh ones are merged in, so a superseded run can't
-   * leave stale messages behind without disturbing schema-derived client
-   * errors set by {@link validate} in between.
-   */
-  #runRefineEffect(): void {
-    const refinements = this.#options.refinements;
-    if (refinements === undefined) return;
-
-    // Values that don't decode run no refinements — exactly as on the server
-    // — and the schema's own field errors (from `validate`) already report
-    // why; the run's empty result still clears the previous run's refinement
-    // errors.
-    this.#runValidatorFiber(
-      "",
-      refinements(this.#detachedData()).pipe(
-        Effect.tap((issues) =>
-          Effect.sync(() => {
-            const cleared = Arr.reduce(
-              this.#lastRefinementPaths,
-              this.#sourcedSnapshot().client,
-              (client, path) => replaceAt(client, path, []),
-            );
-            const client = Errors.mergeErrors(cleared, Errors.issuesToErrors(issues));
-            this.#lastRefinementPaths = issues.map((issue) => issue.path);
-            this.#sourced = { ...this.#sourced, client };
-            this.#recomputeValid();
-          }),
-        ),
-      ),
-    );
-  }
-
   /**
    * Reset `data`, `errors`, and `message` back to the tainted baseline. Pass
    * `values` to re-seed that baseline first (e.g. adopting a different
    * entity's values) instead of returning to the original seed.
    */
   reset(values?: A): void {
-    if (values !== undefined) this.#initial = structuredClone(values);
-    Arr.forEach(R.keys(this.#fibers), (key) => this.#interruptFiber(key));
-    this.data = structuredClone(this.#initial);
-    this.#previousData = this.#detachedData();
-    this.#sourced = emptySourced;
-    this.message = undefined;
-    this.isValid = false;
-    this.isPosted = false;
-    this.#touched = {};
-    this.#dirtied = {};
-    this.#lastSubmitted = Option.none();
-    this.#hasValidated = false;
-    this.#validating = {};
-    this.#lastRefinementPaths = [];
-    this.submissionAttempts = 0;
-    this.#lastSubmitOutcome = Option.none();
+    this.#dispatch(
+      Controller.reset(Option.map(Option.fromUndefinedOr(values), (next) => structuredClone(next))),
+    );
   }
 
   /** A serialisable snapshot for SvelteKit's `snapshot` capture/restore. */
@@ -1317,14 +1036,8 @@ export class FormStore<
 
   /** Restore from a {@link capture} snapshot (its merged tree becomes the server tree; the client tree clears). */
   restore(snapshot: FormState<A, Message>): void {
-    this.data = structuredClone(snapshot.data);
-    this.#previousData = this.#detachedData();
-    this.#sourced = { client: noErrors, server: snapshot.errors };
-    this.message = snapshot.message;
-    this.isValid = snapshot.isValid;
-    this.isPosted = snapshot.isPosted;
+    this.#dispatch(Controller.hydrate({ ...snapshot, data: structuredClone(snapshot.data) }));
     this.constraints = snapshot.constraints ?? {};
-    this.#hasValidated = snapshot.isPosted;
   }
 
   /**
@@ -1337,82 +1050,38 @@ export class FormStore<
    * always `false` (the caller only reaches for this on a failure result).
    */
   setServerState(data: A, errors: FormErrors): void {
-    this.data = data;
-    this.#previousData = structuredClone(data);
-    this.#sourced = { client: noErrors, server: errors };
-    this.isValid = false;
-    this.isPosted = true;
-    this.#hasValidated = true;
+    const state = State.invalid<A, Message>(structuredClone(data), { errors, isPosted: true });
+    this.#dispatch(
+      Controller.hydrate(
+        this.message === undefined ? state : State.withMessage(state, this.message),
+      ),
+    );
   }
 
-  #applyUpdate(update: FormUpdate<A, Message>, result: FormActionResult<A, Message>): void {
-    this.#options.onUpdate?.({ update, result });
-    if (update.redirect !== undefined) return this.#applyRedirect(update.redirect);
-    if (update.error !== undefined) return this.#applyError(update.error);
-    if (update.data !== undefined) this.#applySubmittedData(update.data, result);
-
-    // A submission result is authoritative: it superseded whatever the client
-    // last computed, so the client tree clears and the response becomes the
-    // new server tree (server errors are then cleared field-by-field as the
-    // user edits / revalidates — see #onFieldChanged / #runFieldTrigger).
-    this.#sourced = { client: noErrors, server: update.errors ?? noErrors };
-    this.#hasValidated = true;
-    this.message = update.message;
-    if (update.isValid !== undefined) this.isValid = update.isValid;
-    this.#lastSubmitOutcome = Option.some(this.isValid ? "success" : "failure");
-    this.isPosted = true;
-    this.#options.onUpdated?.({
-      form: { data: this.data, errors: this.#mergedErrors, isValid: this.isValid },
-    });
-  }
-
-  #applyRedirect(location: string): void {
-    this.#lastSubmitOutcome = Option.some("success");
-    if (this.#options.onRedirect) this.#options.onRedirect({ location });
-    else if (!P.isUndefined(globalThis.window)) window.location.assign(location);
-  }
-
-  #applyError(error: string): void {
-    this.#lastSubmitOutcome = Option.some("failure");
-    this.#options.onError?.({ error });
-  }
-
-  /**
-   * Adopt (or discard) the submission's echoed data via {@link
-   * computeDataApplication} and rebase the tainted baseline. An
-   * auto-submitting (live-save) form keeps its local data as the source of
-   * truth: adopting the server's echo would discard keystrokes made during
-   * the round-trip and, when the echo isn't byte-identical (a trimmed or
-   * server-stamped field), retrigger the change watcher — an extra submit,
-   * or an endless loop for a non-idempotent echo. On a successful submit the
-   * tainted baseline still rebases to whatever `data` ends up holding, so
-   * `isTainted` (and the `beforeunload` guard it drives) reflects what was
-   * actually just saved, not the original seed.
-   */
-  #applySubmittedData(data: A, result: FormActionResult<A, Message>): void {
-    // Both are detached from `data`'s proxy: `#lastSubmitted` is `$state.raw`.
-    const submittedData = Option.getOrElse(this.#lastSubmitted, () => this.#detachedData());
-    const applied = computeDataApplication({
-      isSuccess: P.isTagged(result, "Success"),
-      appliedData: data,
-      initial: this.#initial,
-      // The snapshot actually sent (see `#runSubmit`), not the live `data` —
-      // further edits may have landed while this request was in flight.
-      // Detached (`$state.snapshot`) so the `structuredClone`s below never
-      // receive a `$state` proxy via `applied.data` / `applied.rebaseTo`.
-      submittedData,
-      resetForm: this.#options.resetForm ?? false,
-      autoSubmit: this.#mode.autoSubmit,
-    });
-    if (Option.isSome(applied.data)) this.data = structuredClone(applied.data.value);
-    if (Option.isSome(applied.rebaseTo)) {
-      this.#initial = structuredClone(applied.rebaseTo.value);
-      this.#touched = {};
-    }
-    // Resync the field-tracking watcher's baseline to whatever `data` ends up
-    // holding post-submit, so it doesn't re-diff (and re-run field validators
-    // / re-clear server errors for) the submission's own echo.
-    this.#previousData = this.#detachedData();
+  /** The caller's submission callbacks as the controller's hooks, each seeing the state projected. */
+  #submitHooks(): Controller.SubmitHooks<A, Message> {
+    const { onResult, onUpdate, onUpdated, onRedirect, onError } = this.#options;
+    return {
+      onResult: (result) => attempt(() => onResult?.({ result })),
+      onUpdate: (update, result) => attempt(() => onUpdate?.({ update, result })),
+      onUpdated: attempt(() => {
+        this.#project();
+        onUpdated?.({
+          form: { data: this.data, errors: this.#mergedErrors, isValid: this.isValid },
+        });
+      }),
+      onRedirect: (location) =>
+        attempt(() => {
+          this.#project();
+          if (onRedirect) onRedirect({ location });
+          else if (!P.isUndefined(globalThis.window)) window.location.assign(location);
+        }),
+      onError: (error) =>
+        Effect.sync(() => {
+          this.#project();
+          onError?.({ error });
+        }),
+    };
   }
 
   async #runSubmit(
@@ -1439,47 +1108,15 @@ export class FormStore<
     });
     if (cancelled) return;
 
-    // Snapshot what we're sending so `revertToLastSubmit` / `changedSinceSubmit`
-    // measure against the submitted values.
-    this.#lastSubmitted = Option.some(this.#detachedData());
-    this.submissionAttempts++;
-
-    this.submitting = true;
-    const delayMs = this.#options.delayMs ?? 500;
-    const delayTimer = setTimeout(() => {
-      this.delayed = true;
-    }, delayMs);
-
     const send = Option.match(resolved, {
       onNone: () => this.#send(formData, node),
       onSome: (result) => Effect.succeed(result),
     });
-    await this.#submitRuntime.runPromise(
-      send.pipe(
-        Effect.flatMap((result) =>
-          Effect.try({
-            try: () => {
-              this.#options.onResult?.({ result });
-              this.#applyUpdate(resultToUpdate(result), result);
-            },
-            catch: submissionFailed,
-          }),
-        ),
-        Effect.catchTag("SubmissionFailed", ({ message }) =>
-          Effect.sync(() => {
-            this.#lastSubmitOutcome = Option.some("failure");
-            this.#options.onError?.({ error: message });
-          }),
-        ),
-        Effect.ensuring(
-          Effect.sync(() => {
-            clearTimeout(delayTimer);
-            this.submitting = false;
-            this.delayed = false;
-          }),
-        ),
-      ),
-    );
+    this.#dispatch(Controller.adopt(this.#handOver()));
+    const submitted = storeRuntime.runPromise(this.#controller.submit(send, this.#submitHooks()));
+    this.#project();
+    await submitted;
+    this.#project();
   }
 
   /**
@@ -1532,20 +1169,19 @@ export class FormStore<
     this.#options.listeners?.onMount?.({ data: this.#detachedData() });
 
     const dispatchListeners = this.#buildDispatchListeners();
-    let previous = this.#detachedData();
+    let previous = this.#snapshot;
     const stopWatching = $effect.root(() => {
       $effect(() => {
-        const snapshot = this.#detachedData();
-        if (this.#mode.validation === "onChange" && (this.isTainted || this.isPosted)) {
-          this.#scheduleValidation();
-        }
-        if (Option.isSome(dispatchListeners)) {
-          dispatchChange(previous, snapshot, dispatchListeners.value);
-        }
-        previous = snapshot;
-        const changed = taintedLeafPaths(computeTainted(this.#previousData, snapshot));
-        this.#previousData = snapshot;
-        Arr.forEach(changed, (path) => this.#onFieldChanged(path));
+        const snapshot = this.#snapshot;
+        // Only that read reruns this: handling the change reads (and
+        // writes) much of the rest of the store.
+        untrack(() => {
+          this.#dispatch(Controller.observe(this.#handOver()));
+          if (Option.isSome(dispatchListeners)) {
+            dispatchChange(previous, snapshot, dispatchListeners.value);
+          }
+          previous = snapshot;
+        });
       });
     });
 
@@ -1555,10 +1191,7 @@ export class FormStore<
         if (!P.isUndefined(globalThis.window))
           window.removeEventListener("beforeunload", beforeUnload);
         stopWatching();
-        this.#clearValidateTimer();
-        Arr.forEach(R.values(this.#listenerTimers), (timer) => clearTimeout(timer));
-        this.#listenerTimers = {};
-        Arr.forEach(R.keys(this.#fibers), (key) => this.#interruptFiber(key));
+        this.#dispatch(Controller.cancel);
         if (Option.contains(this.#autoSubmitNode, node)) this.#autoSubmitNode = Option.none();
       },
     };

@@ -11,9 +11,10 @@ Svelte 5 runes bindings for the core. Read the root [AGENTS.md](../../AGENTS.md)
 ## Invariants
 
 - **`FormStore.svelte.ts` stays a `.svelte.ts` module.** `vp pack` runs `unbundle: true` so it keeps its `.svelte.js` extension in `dist/`, which the consumer's Svelte compiler needs to process its runes. Rune compile errors only surface in `tests/FormStore.svelte.test.ts` (through the `svelte()` Vite plugin), not in `tsc` or svelte-check.
+- **The store adds no form behaviour.** What an edit, blur, reset or submission does is the core's `Controller`; the store owns the live `$state` `data`, hands the controller plain snapshots of it (`#handOver`), and copies the controller's state back into runes (`#project`). Behaviour goes in `packages/forms/src/Controller.ts`, tested there.
 - **Client and server errors are separate sources** (`Errors.SourcedErrors`): a client revalidation never clears a server error on another field; a field's own change does.
 - **Index-shifting array mutations remap per-index state** (touched flags, errors) so it keeps following its row.
-- **Public Promise / action boundaries** (`idempotentCreate`, `runFormAction`, `formAction`, the store's submit, run on its own `ManagedRuntime` over `FetchHttpClient.layer`, and its validator fibers, run on the runtime built from `options.layer`) are where Effects run; everything inside them stays an `Effect`.
+- **Public Promise / action boundaries** (`idempotentCreate`, `runFormAction`, `formAction`, the store's `storeRuntime` over `FetchHttpClient.layer`, which runs its controller and its default POST, with validators' services taken from the runtime built from `options.layer`) are where Effects run; everything inside them stays an `Effect`.
 
 ## Coverage
 

@@ -1,0 +1,986 @@
+/**
+ * A headless form: everything a reactive form store tracks and decides, with
+ * no framework in it. {@link make} holds a {@link ControllerState} in a
+ * `SubscriptionRef`; {@link FieldEvent}s (an edit, a blur, a reset, …) move it,
+ * and async validators and debounced work run as fibers in the controller's
+ * scope, a new run interrupting the previous one for the same key.
+ *
+ * A framework binding projects `state` into its own reactivity. One that owns
+ * the live data itself (inputs bound straight to a reactive object) reports it
+ * with {@link observe} / {@link adopt} instead of editing through the
+ * controller.
+ *
+ * @module effect-forms/Controller
+ */
+
+import * as Arr from "effect/Array";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as FiberMap from "effect/FiberMap";
+import * as Match from "effect/Match";
+import * as Option from "effect/Option";
+import * as P from "effect/Predicate";
+import * as R from "effect/Record";
+import * as Ref from "effect/Ref";
+import * as SchemaParser from "effect/SchemaParser";
+import type * as Scope from "effect/Scope";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as Errors from "./Errors.ts";
+import type { Focus, HasPath } from "./Focus.ts";
+import * as FormBuilder from "./FormBuilder.ts";
+import type { FormIssue, FormPath, LeafFormatter } from "./Issues.ts";
+import * as Mode from "./Mode.ts";
+import * as Path from "./Path.ts";
+import type { FormActionResult } from "./Result.ts";
+import type { FormState } from "./State.ts";
+import {
+  computeDataApplication,
+  type FormUpdate,
+  resultToUpdate,
+  type SubmissionFailed,
+} from "./Submission.ts";
+import { computeTainted, deepEqual, isAnyTainted, taintedLeafPaths } from "./Tainted.ts";
+import {
+  type BoundFieldValidators,
+  type FieldTrigger,
+  type ServiceFreeSchema,
+  validateValueSync,
+} from "./Validate.ts";
+
+/** Everything a form tracks between renders. Plain and immutable: each change is a new value. */
+export interface ControllerState<A, Message = unknown> {
+  /** The form's current data. */
+  readonly data: A;
+  /** The data whose changes have been handled; {@link observe} diffs against it. */
+  readonly settled: A;
+  /** The baseline a field is tainted against: the seed, or what the last successful submit saved. */
+  readonly initial: A;
+  /** The data the last submission sent. */
+  readonly lastSubmitted: Option.Option<A>;
+  /** The client and server error trees, kept apart. */
+  readonly errors: Errors.SourcedErrors;
+  /** Blurred flags, keyed by `Path.toString`. */
+  readonly touched: Readonly<Record<string, boolean>>;
+  /** Fields an edit ever changed away from the baseline, keyed by `Path.toString`; only a reset clears them. */
+  readonly dirtied: Readonly<Record<string, boolean>>;
+  /**
+   * The async validator runs in flight, as run numbers keyed by {@link
+   * validatorKey}, or `""` for the whole-form refinements.
+   */
+  readonly validating: Readonly<Record<string, number>>;
+  /** Where the last refinements run reported issues, so the next can clear exactly those. */
+  readonly refinementPaths: ReadonlyArray<FormPath>;
+  /** Whether anything has judged the data yet (a pristine form isn't presumed invalid). */
+  readonly hasValidated: boolean;
+  /** Whether the last validation or submission found no errors. */
+  readonly isValid: boolean;
+  /** Whether the state came from a submission. */
+  readonly isPosted: boolean;
+  /** The status message, if any. */
+  readonly message: Option.Option<Message>;
+  /** Whether a submission is in flight. */
+  readonly submitting: boolean;
+  /** Whether the submission in flight has passed {@link ControllerOptions.delay}. */
+  readonly delayed: boolean;
+  /** How many submissions have been attempted. */
+  readonly submissionAttempts: number;
+  /** How the last completed submission ended. */
+  readonly lastSubmitOutcome: Option.Option<"success" | "failure">;
+}
+
+/**
+ * A builder's `refineEffect` refinements as a whole-form client-side
+ * validator: decode the form data, run the refinements on the decoded values,
+ * and answer their issues (none while the data doesn't decode).
+ */
+export type FormRefinements<R> = (
+  data: Path.FormValue,
+) => Effect.Effect<ReadonlyArray<FormIssue>, never, R>;
+
+/**
+ * The {@link FormRefinements} of `builder`, or `None` when it has no
+ * `refineEffect` refinements. The refinements are typed against the builder's
+ * *decoded* values, and the server (`Form.fromBuilder`) runs them on decoded
+ * data, so the form data is decoded first; data that doesn't decode runs no
+ * refinements, exactly as on the server.
+ */
+export function refinementsOf<F extends { readonly [key: string]: ServiceFreeSchema }, RefineR>(
+  builder: FormBuilder.FormBuilder<F, RefineR>,
+): Option.Option<FormRefinements<RefineR>> {
+  if (Arr.isReadonlyArrayEmpty(FormBuilder.asyncRefinements(builder))) return Option.none();
+  const decode = SchemaParser.decodeUnknownEffect(FormBuilder.buildSchema(builder), {
+    errors: "all",
+  });
+  return Option.some((data) =>
+    decode(data).pipe(
+      Effect.matchEffect({
+        onFailure: (): Effect.Effect<ReadonlyArray<FormIssue>, never, RefineR> =>
+          Effect.succeed([]),
+        onSuccess: (values) => FormBuilder.runAsyncRefinements(builder, values),
+      }),
+    ),
+  );
+}
+
+/** What an {@link Edited} event did to the data. */
+export interface Applied<A> {
+  /** The data after the edit. */
+  readonly data: A;
+  /** Where the edited array's items moved, so per-item flags and errors follow them. */
+  readonly indices: Option.Option<Path.IndexMap>;
+  /** The paths to treat as changed: their server errors clear and their validators run. */
+  readonly changed: ReadonlyArray<FormPath>;
+}
+
+/** A write through the controller, built by {@link set}, {@link append}, {@link removeItem} and the like. */
+export interface Edited<A> {
+  readonly _tag: "Edited";
+  /** The written field's path. */
+  readonly path: FormPath;
+  /** The edit's effect on the data, or `None` when it doesn't apply (an index out of range). */
+  readonly apply: (data: A) => Option.Option<Applied<A>>;
+}
+
+/** The binding's live data changed: see {@link observe}. */
+export interface Observed<A> {
+  readonly _tag: "Observed";
+  readonly data: A;
+}
+
+/** The binding's live data, before an event that reads it: see {@link adopt}. */
+export interface Adopted<A> {
+  readonly _tag: "Adopted";
+  readonly data: A;
+}
+
+/** A field lost focus: see {@link blur}. */
+export interface Blurred {
+  readonly _tag: "Blurred";
+  readonly path: FormPath;
+  /** Runs after the field's own validators and before any whole-form validation. */
+  readonly listener: Effect.Effect<void>;
+}
+
+/** A field's touched flag was set: see {@link touch}. */
+export interface Touched {
+  readonly _tag: "Touched";
+  readonly path: FormPath;
+  readonly touched: boolean;
+}
+
+/** Validate the whole form: see {@link validate}. */
+export interface Validated {
+  readonly _tag: "Validated";
+}
+
+/** Return to the baseline: see {@link reset}. */
+export interface Reset<A> {
+  readonly _tag: "Reset";
+  readonly values: Option.Option<A>;
+}
+
+/** Return to the last submitted data: see {@link revert}. */
+export interface Reverted {
+  readonly _tag: "Reverted";
+}
+
+/** Take over a whole form state: see {@link hydrate}. */
+export interface Hydrated<A, Message> {
+  readonly _tag: "Hydrated";
+  readonly state: FormState<A, Message>;
+}
+
+/** Stop everything running or pending: see {@link cancel}. */
+export interface Cancelled {
+  readonly _tag: "Cancelled";
+}
+
+/** What can happen to a form, short of a submission ({@link FormController.submit}). */
+export type FieldEvent<A, Message = unknown> =
+  | Edited<A>
+  | Observed<A>
+  | Adopted<A>
+  | Blurred
+  | Touched
+  | Validated
+  | Reset<A>
+  | Reverted
+  | Hydrated<A, Message>
+  | Cancelled;
+
+const edited = <A>(focus: HasPath, apply: (data: A) => Option.Option<Applied<A>>): Edited<A> => ({
+  _tag: "Edited",
+  path: focus.path,
+  apply,
+});
+
+/** Write `value` at `focus`; where it finds nothing the data is unchanged. */
+export const set = <A, V>(focus: Focus<A, V>, value: NoInfer<V>): Edited<A> =>
+  edited(focus, (data) =>
+    Option.some({
+      data: focus.replace(value, data),
+      indices: Option.none(),
+      changed: [focus.path],
+    }),
+  );
+
+/** Whether `index` is a valid position in an array of `length`. */
+const inRange = (index: number, length: number): boolean => index >= 0 && index < length;
+
+/** An edit of the array at `focus`: its next items and where the old ones went, or `None` to do nothing. */
+const editedArray = <A, E>(
+  focus: Focus<A, ReadonlyArray<E>>,
+  edit: (items: ReadonlyArray<E>) => Option.Option<{
+    readonly items: ReadonlyArray<E>;
+    readonly indices: Option.Option<Path.IndexMap>;
+  }>,
+): Edited<A> =>
+  edited(focus, (data) =>
+    Option.map(
+      edit(Option.getOrElse(focus.getOption(data), (): ReadonlyArray<E> => [])),
+      ({ items, indices }) => ({
+        data: focus.modify(() => items)(data),
+        indices,
+        changed: [focus.path],
+      }),
+    ),
+  );
+
+/** Append `value` to the array at `focus`. */
+export const append = <A, E>(focus: Focus<A, ReadonlyArray<E>>, value: NoInfer<E>): Edited<A> =>
+  editedArray(focus, (items) => Option.some({ items: [...items, value], indices: Option.none() }));
+
+/**
+ * Insert `value` into the array at `focus` at `index` (clamped to its bounds;
+ * a non-finite `index` inserts at the end), shifting later items up by one.
+ */
+export const insertItem = <A, E>(
+  focus: Focus<A, ReadonlyArray<E>>,
+  index: number,
+  value: NoInfer<E>,
+): Edited<A> =>
+  editedArray(focus, (items) => {
+    const position = Math.max(
+      0,
+      Math.min(Number.isFinite(index) ? index : items.length, items.length),
+    );
+    return Option.some({
+      items: [...items.slice(0, position), value, ...items.slice(position)],
+      indices: Option.some(Path.insertAt(position)),
+    });
+  });
+
+/**
+ * Replace the item at `index` in the array at `focus`. That item's flags and
+ * errors are dropped; the fields it changes count as changed themselves.
+ */
+export const replaceItem = <A extends Path.FormValue, E>(
+  focus: Focus<A, ReadonlyArray<E>>,
+  index: number,
+  value: NoInfer<E>,
+): Edited<A> => {
+  const base = editedArray(focus, (items) =>
+    inRange(index, items.length)
+      ? Option.some({
+          items: items.map((item, i) => (i === index ? value : item)),
+          indices: Option.some(Path.replaceAt(index)),
+        })
+      : Option.none(),
+  );
+  return {
+    ...base,
+    apply: (data) =>
+      Option.map(base.apply(data), (applied) => ({
+        ...applied,
+        changed: [focus.path, ...taintedLeafPaths(computeTainted(data, applied.data))],
+      })),
+  };
+};
+
+/** Remove every item from the array at `focus`. */
+export const clearItems = <A, E>(focus: Focus<A, ReadonlyArray<E>>): Edited<A> =>
+  editedArray(focus, () => Option.some({ items: [], indices: Option.some(Path.clearAll) }));
+
+/** Remove the item at `index` from the array at `focus`, shifting later items down by one. */
+export const removeItem = <A, E>(focus: Focus<A, ReadonlyArray<E>>, index: number): Edited<A> =>
+  editedArray(focus, (items) =>
+    inRange(index, items.length)
+      ? Option.some({
+          items: items.filter((_, i) => i !== index),
+          indices: Option.some(Path.removeAt(index)),
+        })
+      : Option.none(),
+  );
+
+/** Swap two items in the array at `focus`. */
+export const swap = <A, E>(
+  focus: Focus<A, ReadonlyArray<E>>,
+  indexA: number,
+  indexB: number,
+): Edited<A> =>
+  editedArray(focus, (items) => {
+    if (!inRange(indexA, items.length) || !inRange(indexB, items.length) || indexA === indexB) {
+      return Option.none();
+    }
+    const a = Arr.getUnsafe(items, indexA);
+    const b = Arr.getUnsafe(items, indexB);
+    return Option.some({
+      items: items.map((item, i) => (i === indexA ? b : i === indexB ? a : item)),
+      indices: Option.some(Path.swapAt(indexA, indexB)),
+    });
+  });
+
+/** Move the item at `from` to `to` within the array at `focus`. */
+export const move = <A, E>(
+  focus: Focus<A, ReadonlyArray<E>>,
+  from: number,
+  to: number,
+): Edited<A> =>
+  editedArray(focus, (items) => {
+    if (!inRange(from, items.length) || !inRange(to, items.length) || from === to) {
+      return Option.none();
+    }
+    const rest = items.filter((_, i) => i !== from);
+    return Option.some({
+      items: [...rest.slice(0, to), Arr.getUnsafe(items, from), ...rest.slice(to)],
+      indices: Option.some(Path.moveAt(from, to)),
+    });
+  });
+
+/**
+ * Report the live data of a binding that owns it. Every leaf that differs from
+ * the last handled data counts as changed; when none does, nothing happens.
+ */
+export const observe = <A>(data: A): Observed<A> => ({ _tag: "Observed", data });
+
+/**
+ * Hand over the live data of a binding that owns it without handling its
+ * changes yet, so an event that reads the data (a blur, a validation, a
+ * submission) sees it. A later {@link observe} still finds the changes.
+ */
+export const adopt = <A>(data: A): Adopted<A> => ({ _tag: "Adopted", data });
+
+/**
+ * The field at `focus` lost focus: mark it touched, run its blur validators,
+ * then `listener`, then in `onBlur` mode validate the whole form.
+ */
+export const blur = (focus: HasPath, listener: Effect.Effect<void> = Effect.void): Blurred => ({
+  _tag: "Blurred",
+  path: focus.path,
+  listener,
+});
+
+/** Set the touched flag of the field at `focus`. */
+export const touch = (focus: HasPath, touched = true): Touched => ({
+  _tag: "Touched",
+  path: focus.path,
+  touched,
+});
+
+/** Validate the whole form against its schema now, then start its refinements. */
+export const validate: Validated = { _tag: "Validated" };
+
+/** Return the form to its baseline, or to `values` as the new baseline, interrupting its validators. */
+export const reset = <A>(values: Option.Option<A> = Option.none()): Reset<A> => ({
+  _tag: "Reset",
+  values,
+});
+
+/** Return the data to what the last submission sent (nothing before the first). */
+export const revert: Reverted = { _tag: "Reverted" };
+
+/** Take over `state` as if the server had just answered it: its errors become the server errors. */
+export const hydrate = <A, Message>(state: FormState<A, Message>): Hydrated<A, Message> => ({
+  _tag: "Hydrated",
+  state,
+});
+
+/** Interrupt every validator and all debounced work. The controller stays usable. */
+export const cancel: Cancelled = { _tag: "Cancelled" };
+
+/** The {@link ControllerState.validating} key of a field's async validator for `trigger`. */
+export const validatorKey = (path: FormPath, trigger: FieldTrigger): string =>
+  `${Path.toString(path)}:${trigger}`;
+
+/** Whether the field at `path`, or anything beneath it, differs from the baseline. */
+export const isTaintedAt = <A extends Path.FormValue, Message>(
+  state: ControllerState<A, Message>,
+  path: FormPath,
+): boolean => !deepEqual(Path.getAt(state.initial, path), Path.getAt(state.data, path));
+
+/**
+ * Whether a field's errors should be displayed yet: always once posted; in
+ * `onChange` mode once it is tainted; in `onBlur` mode once it is touched.
+ */
+export const shouldShowError = (
+  mode: Mode.ParsedMode,
+  field: {
+    readonly isPosted: boolean;
+    readonly isTainted: () => boolean;
+    readonly isTouched: () => boolean;
+  },
+): boolean => {
+  if (field.isPosted) return true;
+  if (mode.validation === "onChange") return field.isTainted();
+  return mode.validation === "onBlur" && field.isTouched();
+};
+
+/** Options for {@link make}. */
+export interface ControllerOptions<A, R = never> {
+  /** The schema whole-form validation runs. Without one, only validators and refinements do. */
+  readonly schema?: ServiceFreeSchema;
+  /** When the form validates and auto-submits. Defaults to `onSubmit`. */
+  readonly mode?: Mode.FormMode;
+  /** Per-field validators; {@link FormController.setFieldValidators} adds one later. */
+  readonly validators?: ReadonlyArray<BoundFieldValidators<A, R>>;
+  /** A whole-form async validator: see {@link refinementsOf}. */
+  readonly refinements?: FormRefinements<R>;
+  /** Overrides how schema issues are worded. */
+  readonly validationFormat?: LeafFormatter;
+  /** Return to the baseline after a successful submission. */
+  readonly resetForm?: boolean;
+  /** How long a submission runs before {@link ControllerState.delayed} turns on. Defaults to 500 ms. */
+  readonly delay?: Duration.Input;
+  /** Start a submission, in an `autoSubmit` mode, once a changed form validates. */
+  readonly onAutoSubmit?: Effect.Effect<void>;
+}
+
+/** What {@link FormController.submit} reports as it goes. A failing hook fails the submission. */
+export interface SubmitHooks<A, Message> {
+  /** The result arrived. */
+  readonly onResult?: (
+    result: FormActionResult<A, Message>,
+  ) => Effect.Effect<void, SubmissionFailed>;
+  /** The result's update is about to be applied. */
+  readonly onUpdate?: (
+    update: FormUpdate<A, Message>,
+    result: FormActionResult<A, Message>,
+  ) => Effect.Effect<void, SubmissionFailed>;
+  /** The update was applied to the state. */
+  readonly onUpdated?: Effect.Effect<void, SubmissionFailed>;
+  /** The result redirects. */
+  readonly onRedirect?: (location: string) => Effect.Effect<void, SubmissionFailed>;
+  /** The submission failed, or its result is an error. */
+  readonly onError?: (message: string) => Effect.Effect<void>;
+}
+
+/** A headless form, built by {@link make}. */
+export interface FormController<A, Message = unknown, R = never> {
+  /** The form's state: read it, or subscribe to its changes. */
+  readonly state: SubscriptionRef.SubscriptionRef<ControllerState<A, Message>>;
+  /** Handle one event. Synchronous, except for the fibers it starts. */
+  readonly dispatch: (event: FieldEvent<A, Message>) => Effect.Effect<void>;
+  /** The messages on the field at `focus`, once the mode allows displaying them. */
+  readonly visibleErrorsAt: (focus: HasPath) => Effect.Effect<ReadonlyArray<string>>;
+  /** Register (or replace) one field's validators, for a field that didn't exist at first. */
+  readonly setFieldValidators: (validators: BoundFieldValidators<A, R>) => Effect.Effect<void>;
+  /**
+   * Send the current data with `send` and apply its result. A failure is
+   * reported through `onError` and the state, never raised.
+   */
+  readonly submit: <SendR = never>(
+    send: Effect.Effect<FormActionResult<A, Message>, SubmissionFailed, SendR>,
+    hooks?: SubmitHooks<A, Message>,
+  ) => Effect.Effect<void, never, SendR>;
+  /** Run `effect` after `delay` in the controller's scope, replacing any run still pending under `key`. */
+  readonly schedule: (
+    key: string,
+    delay: Duration.Input,
+    effect: Effect.Effect<void>,
+  ) => Effect.Effect<void>;
+}
+
+const initialState = <A, Message>(source: FormState<A, Message>): ControllerState<A, Message> => ({
+  data: source.data,
+  settled: source.data,
+  initial: source.data,
+  lastSubmitted: Option.none(),
+  errors: { client: Errors.noErrors, server: source.errors },
+  touched: {},
+  dirtied: {},
+  validating: {},
+  refinementPaths: [],
+  hasValidated: source.isPosted,
+  isValid: source.isValid,
+  isPosted: source.isPosted,
+  message: Option.fromUndefinedOr(source.message),
+  submitting: false,
+  delayed: false,
+  submissionAttempts: 0,
+  lastSubmitOutcome: Option.none(),
+});
+
+/** `state` with `isValid` read back off its errors. */
+const judged = <A, Message>(state: ControllerState<A, Message>): ControllerState<A, Message> => ({
+  ...state,
+  isValid: !Errors.hasErrors(state.errors.server) && !Errors.hasErrors(state.errors.client),
+});
+
+/** `state` with the client messages at `path` replaced. */
+const withClientMessages = <A, Message>(
+  state: ControllerState<A, Message>,
+  path: FormPath,
+  messages: ReadonlyArray<string>,
+): ControllerState<A, Message> => ({
+  ...state,
+  errors: Errors.setSourceAt(state.errors, "client", path, messages),
+});
+
+/** The state after an {@link Applied} edit at `path`: the data, the dirty flag and any index remapping. */
+const withApplied = <A extends Path.FormValue, Message>(
+  state: ControllerState<A, Message>,
+  path: FormPath,
+  { data, indices }: Applied<A>,
+): ControllerState<A, Message> => {
+  const written = { ...state, data, settled: data };
+  const key = Path.toString(path);
+  const dirtied =
+    state.dirtied[key] !== true && isTaintedAt(written, path)
+      ? { ...state.dirtied, [key]: true }
+      : state.dirtied;
+  return Option.match(indices, {
+    onNone: () => ({ ...written, dirtied }),
+    onSome: (map) => ({
+      ...written,
+      dirtied,
+      errors: {
+        client: Errors.remapIndices(state.errors.client, path, map),
+        server: Errors.remapIndices(state.errors.server, path, map),
+      },
+      touched: Path.remapKeyedRecord(state.touched, path, map),
+    }),
+  });
+};
+
+/** The state after a refinements run answered `issues`: the previous run's messages go, these come. */
+const withRefinements = <A, Message>(
+  state: ControllerState<A, Message>,
+  issues: ReadonlyArray<FormIssue>,
+): ControllerState<A, Message> => {
+  const cleared = Arr.reduce(state.refinementPaths, state.errors.client, (client, path) =>
+    Errors.replaceAt(client, path, []),
+  );
+  return judged({
+    ...state,
+    errors: {
+      ...state.errors,
+      client: Errors.mergeErrors(cleared, Errors.issuesToErrors(issues)),
+    },
+    refinementPaths: Arr.map(issues, (issue) => issue.path),
+  });
+};
+
+/** The state once run number `run` under `key` ends, unless a later run has taken the key. */
+const withoutRun = <A, Message>(
+  state: ControllerState<A, Message>,
+  key: string,
+  run: number,
+): ControllerState<A, Message> =>
+  state.validating[key] === run ? { ...state, validating: R.remove(state.validating, key) } : state;
+
+const afterReset = <A, Message>(
+  state: ControllerState<A, Message>,
+  values: Option.Option<A>,
+): ControllerState<A, Message> => {
+  const data = Option.getOrElse(values, () => state.initial);
+  return {
+    ...state,
+    data,
+    settled: data,
+    initial: data,
+    lastSubmitted: Option.none(),
+    errors: Errors.emptySourced,
+    touched: {},
+    dirtied: {},
+    validating: {},
+    refinementPaths: [],
+    hasValidated: false,
+    isValid: false,
+    isPosted: false,
+    message: Option.none(),
+    submissionAttempts: 0,
+    lastSubmitOutcome: Option.none(),
+  };
+};
+
+const afterHydrate = <A, Message>(
+  state: ControllerState<A, Message>,
+  from: FormState<A, Message>,
+): ControllerState<A, Message> => ({
+  ...state,
+  data: from.data,
+  settled: from.data,
+  errors: { client: Errors.noErrors, server: from.errors },
+  hasValidated: from.isPosted,
+  isValid: from.isValid,
+  isPosted: from.isPosted,
+  message: Option.fromUndefinedOr(from.message),
+});
+
+/** Whether the data holds changes no submission has sent. */
+const hasUnsubmittedChanges = <A extends Path.FormValue, Message>(
+  state: ControllerState<A, Message>,
+): boolean =>
+  isAnyTainted(
+    computeTainted(
+      Option.getOrElse(state.lastSubmitted, () => state.initial),
+      state.data,
+    ),
+  );
+
+/**
+ * The state after a submission answered `update`. The answer supersedes what
+ * the client last computed, so its errors become the only ones; each then
+ * clears as its field changes. An auto-submitting form keeps its own data,
+ * which may have moved on while the request was in flight.
+ */
+const afterSubmit = <A, Message>(
+  state: ControllerState<A, Message>,
+  update: FormUpdate<A, Message>,
+  options: {
+    readonly isSuccess: boolean;
+    readonly resetForm: boolean;
+    readonly autoSubmit: boolean;
+  },
+): ControllerState<A, Message> => {
+  const applied =
+    update.data === undefined
+      ? { data: Option.none<A>(), rebaseTo: Option.none<A>() }
+      : computeDataApplication({
+          ...options,
+          appliedData: update.data,
+          initial: state.initial,
+          submittedData: Option.getOrElse(state.lastSubmitted, () => state.data),
+        });
+  const data = Option.getOrElse(applied.data, () => state.data);
+  const isValid = update.isValid ?? state.isValid;
+  return {
+    ...state,
+    data,
+    settled: Option.getOrElse(applied.data, () => state.settled),
+    initial: Option.getOrElse(applied.rebaseTo, () => state.initial),
+    touched: Option.isSome(applied.rebaseTo) ? {} : state.touched,
+    errors: { client: Errors.noErrors, server: update.errors ?? Errors.noErrors },
+    hasValidated: true,
+    message: Option.fromUndefinedOr(update.message),
+    isValid,
+    isPosted: true,
+    lastSubmitOutcome: Option.some(isValid ? "success" : "failure"),
+  };
+};
+
+/**
+ * Start `stop` without awaiting it: an interrupted run may take its time
+ * cleaning up, and one may be what dispatched the event.
+ */
+const interrupt = (stop: Effect.Effect<void>): Effect.Effect<void> =>
+  Effect.asVoid(Effect.forkDetach(stop, { startImmediately: true }));
+
+const messagesOf = (issues: ReadonlyArray<FormIssue>): ReadonlyArray<string> =>
+  Arr.map(issues, (issue) => issue.message);
+
+/** The {@link FormController.schedule} key of the debounced whole-form validation. */
+const VALIDATION_KEY = "validate";
+
+/**
+ * A headless form over `source` (a server's state, or `Form.make(…).empty()`).
+ * Its fibers live in the surrounding scope, and the services its validators
+ * and refinements need come from the surrounding context.
+ *
+ * @example
+ * ```ts
+ * import { Controller, Focus, State } from "@thomasfosterau/effect-forms"
+ * import * as Effect from "effect/Effect"
+ * import * as Schema from "effect/Schema"
+ * import * as SubscriptionRef from "effect/SubscriptionRef"
+ *
+ * const Signup = Schema.Struct({ name: Schema.String.check(Schema.isMinLength(2)) })
+ * const name = Focus.root<typeof Signup.Type>().key("name")
+ *
+ * const program = Effect.gen(function* () {
+ *   const form = yield* Controller.make(State.make({ name: "" }), {
+ *     schema: Signup,
+ *     mode: { validation: "onBlur" },
+ *   })
+ *   yield* form.dispatch(Controller.set(name, "A"))
+ *   console.log(yield* form.visibleErrorsAt(name)) // []: not blurred yet
+ *   yield* form.dispatch(Controller.blur(name))
+ *   console.log((yield* form.visibleErrorsAt(name)).length) // 1
+ *   console.log((yield* SubscriptionRef.get(form.state)).isValid) // false
+ * })
+ *
+ * Effect.runSync(Effect.scoped(program))
+ * ```
+ */
+export const make = <A extends Path.FormValue, Message = unknown, R = never>(
+  source: FormState<A, Message>,
+  options: ControllerOptions<A, R> = {},
+): Effect.Effect<FormController<A, Message, R>, never, Scope.Scope | R> =>
+  Effect.gen(function* () {
+    type S = ControllerState<A, Message>;
+    const services = yield* Effect.context<R>();
+    const state = yield* SubscriptionRef.make(initialState(source));
+    const fieldValidators = yield* Ref.make<Readonly<Record<string, BoundFieldValidators<A, R>>>>(
+      R.fromEntries(
+        Arr.map(options.validators ?? [], (bound) => [Path.toString(bound.path), bound] as const),
+      ),
+    );
+    const runs = yield* Ref.make(0);
+    const validators = yield* FiberMap.make<string, void>();
+    const scheduled = yield* FiberMap.make<string, void>();
+    const mode = Mode.parse(options.mode);
+    const { schema, refinements } = options;
+
+    const current = SubscriptionRef.get(state);
+    const update = (f: (state: S) => S): Effect.Effect<void> => SubscriptionRef.update(state, f);
+
+    /** The client error tree of `data` under the schema (empty without one). */
+    const schemaErrors = (data: A): Errors.FormErrors => {
+      if (schema === undefined) return Errors.noErrors;
+      const result = validateValueSync(schema, data, options.validationFormat);
+      return result.isValid ? Errors.noErrors : result.errors;
+    };
+
+    const schedule: FormController<A, Message, R>["schedule"] = (key, delay, effect) =>
+      FiberMap.run(scheduled, key, Effect.delay(effect, delay), { startImmediately: true });
+
+    /** Run an async validator under `key`, a new run interrupting the last; its issues land through `apply`. */
+    const runValidator = Effect.fnUntraced(function* (
+      key: string,
+      validator: Effect.Effect<ReadonlyArray<FormIssue>, never, R>,
+      apply: (state: S, issues: ReadonlyArray<FormIssue>) => S,
+    ) {
+      const run = yield* Ref.updateAndGet(runs, (n) => n + 1);
+      yield* update((s) => ({ ...s, validating: { ...s.validating, [key]: run } }));
+      yield* FiberMap.run(
+        validators,
+        key,
+        validator.pipe(
+          Effect.provide(services),
+          Effect.flatMap((issues) => update((s) => apply(s, issues))),
+          Effect.ensuring(update((s) => withoutRun(s, key, run))),
+        ),
+        { startImmediately: true },
+      );
+    });
+
+    /**
+     * Run the field's validators for `trigger`. A posted field with no sync
+     * validator falls back to the schema's messages for it, when
+     * `mode.revalidate` names the trigger.
+     */
+    const runTrigger = Effect.fnUntraced(function* (path: FormPath, trigger: FieldTrigger) {
+      const { data, isPosted } = yield* current;
+      const run = Option.map(R.get(yield* Ref.get(fieldValidators), Path.toString(path)), (bound) =>
+        bound.resolve(trigger, data),
+      );
+      const sync = Option.flatMap(run, (r) => r.sync);
+      const revalidates = mode.revalidate === (trigger === "change" ? "onChange" : "onBlur");
+      const messages = Option.match(sync, {
+        onSome: (issues) => Option.some(messagesOf(issues)),
+        onNone: () =>
+          isPosted && revalidates && schema !== undefined
+            ? Option.some(Option.getOrElse(Errors.getError(schemaErrors(data), path), () => []))
+            : Option.none(),
+      });
+      if (Option.isSome(messages)) {
+        yield* update((s) => ({
+          ...withClientMessages(s, path, messages.value),
+          hasValidated: true,
+        }));
+      }
+      const async = Option.flatMap(run, (r) => r.async);
+      if (Option.isSome(async)) {
+        yield* update((s) => ({ ...s, hasValidated: true }));
+        yield* runValidator(validatorKey(path, trigger), async.value, (s, issues) =>
+          judged(withClientMessages(s, path, messagesOf(issues))),
+        );
+      }
+      yield* update(judged);
+    });
+
+    /** A field changed: its server error is superseded, and its change validators run. */
+    const changed = (path: FormPath): Effect.Effect<void> =>
+      Effect.andThen(
+        update((s) => ({ ...s, errors: Errors.clearSourceAt(s.errors, "server", path) })),
+        runTrigger(path, "change"),
+      );
+
+    const validateNow = Effect.fnUntraced(function* () {
+      if (schema !== undefined) {
+        yield* update((s) =>
+          judged({
+            ...s,
+            errors: { ...s.errors, client: schemaErrors(s.data) },
+            hasValidated: true,
+          }),
+        );
+      }
+      if (refinements !== undefined) {
+        const { data } = yield* current;
+        yield* runValidator("", refinements(data), withRefinements);
+      }
+    });
+
+    /** In an `autoSubmit` mode, submit a valid form holding changes no submission has sent. */
+    const autoSubmit = Effect.fnUntraced(function* () {
+      const s = yield* current;
+      if (mode.autoSubmit && s.isValid && hasUnsubmittedChanges(s)) {
+        yield* options.onAutoSubmit ?? Effect.void;
+      }
+    });
+
+    /**
+     * Handle a change at each of `paths`. In `onChange` mode a tainted or
+     * posted form also validates as a whole: after the debounce, or at once —
+     * before the fields' own validators, whose messages it would replace, and
+     * the auto-submit after both.
+     */
+    const handleChange = Effect.fnUntraced(function* (paths: ReadonlyArray<FormPath>) {
+      const s = yield* current;
+      const validates =
+        mode.validation === "onChange" &&
+        (s.isPosted || isAnyTainted(computeTainted(s.initial, s.data)));
+      const debounce = Option.filter(mode.debounce, (ms) => ms > 0);
+      if (validates) {
+        yield* Option.match(debounce, {
+          onNone: () => validateNow(),
+          onSome: (ms) => schedule(VALIDATION_KEY, ms, Effect.andThen(validateNow(), autoSubmit())),
+        });
+      }
+      yield* Effect.forEach(paths, changed, { concurrency: 1, discard: true });
+      if (validates && Option.isNone(debounce)) yield* autoSubmit();
+    });
+
+    const dispatch = (event: FieldEvent<A, Message>): Effect.Effect<void> =>
+      Match.valueTags(event, {
+        Edited: ({ path, apply }) =>
+          Effect.gen(function* () {
+            const applied = apply((yield* current).data);
+            if (Option.isNone(applied)) return;
+            yield* update((s) => withApplied(s, path, applied.value));
+            yield* handleChange(applied.value.changed);
+          }),
+        Observed: ({ data }) =>
+          Effect.gen(function* () {
+            const { settled } = yield* current;
+            yield* update((s) => ({ ...s, data, settled: data }));
+            const changes = taintedLeafPaths(computeTainted(settled, data));
+            if (Arr.isReadonlyArrayNonEmpty(changes)) yield* handleChange(changes);
+          }),
+        Adopted: ({ data }) => update((s) => (s.data === data ? s : { ...s, data })),
+        Blurred: ({ path, listener }) =>
+          Effect.gen(function* () {
+            yield* update((s) => ({
+              ...s,
+              touched: { ...s.touched, [Path.toString(path)]: true },
+            }));
+            yield* runTrigger(path, "blur");
+            yield* listener;
+            if (mode.validation === "onBlur") {
+              yield* validateNow();
+              yield* autoSubmit();
+            }
+          }),
+        Touched: ({ path, touched }) =>
+          update((s) => ({ ...s, touched: { ...s.touched, [Path.toString(path)]: touched } })),
+        Validated: () => validateNow(),
+        Reset: ({ values }) =>
+          interrupt(FiberMap.clear(validators)).pipe(
+            Effect.andThen(interrupt(FiberMap.remove(scheduled, VALIDATION_KEY))),
+            Effect.andThen(update((s) => afterReset(s, values))),
+          ),
+        Reverted: () =>
+          update((s) =>
+            Option.match(s.lastSubmitted, {
+              onNone: () => s,
+              onSome: (data) => ({ ...s, data, settled: data, errors: Errors.emptySourced }),
+            }),
+          ),
+        Hydrated: ({ state: from }) => update((s) => afterHydrate(s, from)),
+        Cancelled: () =>
+          Effect.andThen(
+            interrupt(FiberMap.clear(validators)),
+            interrupt(FiberMap.clear(scheduled)),
+          ),
+      });
+
+    const failed = (message: string, hooks: SubmitHooks<A, Message>): Effect.Effect<void> =>
+      Effect.andThen(
+        update((s) => ({ ...s, lastSubmitOutcome: Option.some("failure") })),
+        hooks.onError?.(message) ?? Effect.void,
+      );
+
+    const applyResult = Effect.fnUntraced(function* (
+      result: FormActionResult<A, Message>,
+      hooks: SubmitHooks<A, Message>,
+    ) {
+      yield* hooks.onResult?.(result) ?? Effect.void;
+      const implied = resultToUpdate(result);
+      yield* hooks.onUpdate?.(implied, result) ?? Effect.void;
+      if (implied.redirect !== undefined) {
+        yield* update((s) => ({ ...s, lastSubmitOutcome: Option.some("success") }));
+        yield* hooks.onRedirect?.(implied.redirect) ?? Effect.void;
+        return;
+      }
+      if (implied.error !== undefined) {
+        yield* failed(implied.error, hooks);
+        return;
+      }
+      yield* update((s) =>
+        afterSubmit(s, implied, {
+          isSuccess: P.isTagged(result, "Success"),
+          resetForm: options.resetForm ?? false,
+          autoSubmit: mode.autoSubmit,
+        }),
+      );
+      yield* hooks.onUpdated ?? Effect.void;
+    });
+
+    const submit: FormController<A, Message, R>["submit"] = (send, hooks = {}) =>
+      Effect.gen(function* () {
+        yield* update((s) => ({
+          ...s,
+          lastSubmitted: Option.some(s.data),
+          submissionAttempts: s.submissionAttempts + 1,
+          submitting: true,
+        }));
+        yield* Effect.forkScoped(
+          Effect.delay(
+            update((s) => ({ ...s, delayed: true })),
+            options.delay ?? "500 millis",
+          ),
+          { startImmediately: true },
+        );
+        yield* applyResult(yield* send, hooks);
+      }).pipe(
+        Effect.catchTag("SubmissionFailed", ({ message }) => failed(message, hooks)),
+        Effect.scoped,
+        Effect.ensuring(update((s) => ({ ...s, submitting: false, delayed: false }))),
+        // An auto-submitting form can't send an edit made while it was sending.
+        Effect.andThen(
+          Effect.flatMap(current, (s) =>
+            mode.autoSubmit && hasUnsubmittedChanges(s) ? handleChange([]) : Effect.void,
+          ),
+        ),
+      );
+
+    return {
+      state,
+      dispatch,
+      visibleErrorsAt: (focus) =>
+        Effect.map(current, (s) =>
+          shouldShowError(mode, {
+            isPosted: s.isPosted,
+            isTainted: () => isTaintedAt(s, focus.path),
+            isTouched: () => s.touched[Path.toString(focus.path)] === true,
+          })
+            ? Option.getOrElse(Errors.getError(Errors.mergeSourced(s.errors), focus.path), () => [])
+            : [],
+        ),
+      setFieldValidators: (bound) =>
+        Ref.update(fieldValidators, (all) => ({ ...all, [Path.toString(bound.path)]: bound })),
+      submit,
+      schedule,
+    };
+  });
