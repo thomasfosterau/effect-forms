@@ -1,10 +1,14 @@
 /**
  * `@thomasfosterau/effect-forms-svelte/kit` — the SvelteKit-only half of the
- * bindings: derived form actions ({@link formAction}), JSON:API error
- * routing ({@link fieldFromPointer}, {@link jsonapiFailure}), the idempotent
- * client-id create retry ({@link idempotentCreate}), `$app/forms` glue
- * ({@link enhanceForm}), total readers over `PageProps["form"]`, and failure
- * routing for action-only routes ({@link withFailureParams}).
+ * bindings: derived form actions and the idempotent client-id create retry
+ * ({@link FormAction}), JSON:API error routing ({@link CommandFailure},
+ * {@link Pointer}), `$app/forms` glue ({@link Enhance}), total readers over
+ * `PageProps["form"]` ({@link FormStateReaders}), redaction ({@link Redact}),
+ * and failure routing for action-only routes ({@link ActionRedirect}).
+ *
+ * Each module is a namespace here, and importable on its own from
+ * `@thomasfosterau/effect-forms-svelte/kit/<Module>`. {@link formAction} is
+ * also exported by itself.
  *
  * Needs `@sveltejs/kit` (an optional peer of the package, required by this
  * entry). The JSON:API error shape is `@thomasfosterau/effect-jsonapi`'s
@@ -13,11 +17,11 @@
  * @module effect-forms-svelte/kit
  */
 
-export * from "./ActionRedirect.ts";
+export * as ActionRedirect from "./ActionRedirect.ts";
 export * as CommandFailure from "./CommandFailure.ts";
-export { jsonapiFailure } from "./CommandFailure.ts";
-export * from "./Enhance.ts";
-export * from "./FormAction.ts";
-export * from "./FormStateReaders.ts";
-export * from "./Pointer.ts";
-export * from "./Redact.ts";
+export * as Enhance from "./Enhance.ts";
+export * as FormAction from "./FormAction.ts";
+export { formAction } from "./FormAction.ts";
+export * as FormStateReaders from "./FormStateReaders.ts";
+export * as Pointer from "./Pointer.ts";
+export * as Redact from "./Redact.ts";

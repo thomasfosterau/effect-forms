@@ -1,6 +1,6 @@
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
-import { fieldFromPointer, pathFromPointer } from "../../src/kit/index.ts";
+import { fieldFromPointer, pathFromPointer } from "../../src/kit/Pointer.ts";
 
 describe("fieldFromPointer", () => {
   it("names the attribute a /data/attributes pointer points at", () => {

@@ -2,18 +2,20 @@
 
 `@thomasfosterau/effect-forms-svelte/kit` holds the SvelteKit form-action glue: the derived page action, the JSON:API error routing, the idempotent create retry, the `$app/forms` enhance, the `PageProps["form"]` readers, and failure routing for action-only routes. The root entry (`@thomasfosterau/effect-forms-svelte`) stays framework-neutral Svelte; only `/kit` imports `@sveltejs/kit` and `$app/forms`.
 
-| Export                                                     | What it does                                                                                                         |
-| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `formAction(form, run, locationFor, options?)`             | A page action: validate, run the command, then `redirect(303)`, `fail(status, { form })` or `fail(500, { message })` |
-| `runFormAction(form, request, run, locationFor, options?)` | The same, as a framework-neutral `Result.FormActionResult`                                                           |
-| `redactSensitive(state)` | The default `redact`: blanks password-like fields and drops posted files |
-| `fieldFromPointer(pointer)`                                | `/data/attributes/<field>…` → `Option<field>`                                                                        |
-| `pathFromPointer(pointer)` | `/data/attributes/<field>/…` → `Option<FormPath>` (the whole attribute path, integers as indices) |
-| `idempotentCreate(create, fetchExisting, classify?)`       | A classified 409 on the caller's own client id resolves as success                                                   |
-| `CommandFailure.*`, `jsonapiFailure`                       | Classify a command failure into routed JSON:API errors or a root message                                             |
-| `enhanceForm(store)`                                       | Spreadable `<form>` props on `$app/forms` `enhance`                                                                  |
-| `formStateOf` / `issuesFor` / `rootIssuesOf` / `valueOf`   | Total readers over `PageProps["form"]`: `formStateOf` answers an `Option`, which the others take; `issuesFor` / `valueOf` take a field's `Focus`                                                                               |
-| `userFixableMessage` / `withFailureParams`                 | Redirect-with-query failure routing for routes that have no page                                                     |
+Each module is a namespace of `/kit`, and importable on its own from `/kit/<Module>`. `formAction` is also exported from `/kit` by itself.
+
+| Module | Member | What it does |
+| --- | --- | --- |
+| `FormAction` | `formAction(form, run, locationFor, options?)` | A page action: validate, run the command, then `redirect(303)`, `fail(status, { form })` or `fail(500, { message })` |
+| | `runFormAction(form, request, run, locationFor, options?)` | The same, as a framework-neutral `Result.FormActionResult` |
+| | `idempotentCreate(create, fetchExisting, classify?)` | A classified 409 on the caller's own client id resolves as success |
+| `CommandFailure` | `jsonapiFailure`, `routed`, `message`, … | Classify a command failure into routed JSON:API errors or a root message |
+| `Pointer` | `fieldFromPointer(pointer)` | `/data/attributes/<field>…` → `Option<field>` |
+| | `pathFromPointer(pointer)` | `/data/attributes/<field>/…` → `Option<FormPath>` (the whole attribute path, integers as indices) |
+| `Redact` | `redactSensitive(state)` | The default `redact`: blanks password-like fields and drops posted files |
+| `Enhance` | `enhanceForm(store)` | Spreadable `<form>` props on `$app/forms` `enhance` |
+| `FormStateReaders` | `formStateOf` / `issuesFor` / `rootIssuesOf` / `valueOf` | Total readers over `PageProps["form"]`: `formStateOf` answers an `Option`, which the others take; `issuesFor` / `valueOf` take a field's `Focus` |
+| `ActionRedirect` | `userFixableMessage` / `withFailureParams` | Redirect-with-query failure routing for routes that have no page |
 
 ### Peers
 
@@ -99,7 +101,7 @@ The page renders server state without a client store:
 ```svelte
 <script lang="ts">
   import { Focus } from "@thomasfosterau/effect-forms";
-  import { formStateOf, issuesFor, rootIssuesOf, valueOf } from "@thomasfosterau/effect-forms-svelte/kit";
+  import { formStateOf, issuesFor, rootIssuesOf, valueOf } from "@thomasfosterau/effect-forms-svelte/kit/FormStateReaders";
   import type { Login } from "#lib/schemas";
   let { form } = $props();
   const state = $derived(formStateOf(form));
@@ -114,4 +116,4 @@ The page renders server state without a client store:
 </form>
 ```
 
-With a client store, spread `enhanceForm(form)` onto the `<form>` instead.
+With a client store, spread `Enhance.enhanceForm(form)` onto the `<form>` instead.

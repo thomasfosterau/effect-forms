@@ -1,6 +1,7 @@
 import * as Option from "effect/Option";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { CommandFailure, idempotentCreate } from "../../src/kit/index.ts";
+import { CommandFailure } from "../../src/kit/index.ts";
+import { idempotentCreate } from "../../src/kit/FormAction.ts";
 import { conflict409, ErrorResponse, JsonapiError, testFailure } from "./fixtures.ts";
 
 type Input = { readonly id?: string; readonly name: string };

@@ -7,7 +7,9 @@ import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { afterEach, assert, describe, expect, it, vi } from "vite-plus/test";
-import { CommandFailure, redactSensitive, runFormAction } from "../../src/kit/index.ts";
+import { CommandFailure } from "../../src/kit/index.ts";
+import { runFormAction } from "../../src/kit/FormAction.ts";
+import { redactSensitive } from "../../src/kit/Redact.ts";
 import {
   ApiError,
   conflict409,

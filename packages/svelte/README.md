@@ -48,6 +48,8 @@ Server (`+page.server.ts` or any action) produces a `FormState` with the core's 
 | `@thomasfosterau/effect-forms-svelte`     | Svelte 5 runes bindings: `createForm`, field handles, tainted tracking, client validation, `EntityForm`. | [Store](https://github.com/thomasfosterau/effect-forms/blob/trunk/docs/svelte/store.md), [Field handles](https://github.com/thomasfosterau/effect-forms/blob/trunk/docs/svelte/field-handles.md), [Validation](https://github.com/thomasfosterau/effect-forms/blob/trunk/docs/svelte/validation.md), [Modules](https://github.com/thomasfosterau/effect-forms/blob/trunk/docs/svelte/modules.md) |
 | `@thomasfosterau/effect-forms-svelte/kit` | SvelteKit only: `formAction`, JSON:API failure routing, `enhanceForm`, page-state readers.               | [/kit](https://github.com/thomasfosterau/effect-forms/blob/trunk/docs/svelte/kit.md)                                                                                                                                                                                                                                                                                                             |
 
+Each module is a namespace of its entry (`EntityForm.defineEntityForm`, `Enhance.enhanceForm`) and has its own subpath (`@thomasfosterau/effect-forms-svelte/EntityForm`, `…/kit/Enhance`).
+
 ## Links
 
 - [Documentation index](https://github.com/thomasfosterau/effect-forms/blob/trunk/docs/README.md)
