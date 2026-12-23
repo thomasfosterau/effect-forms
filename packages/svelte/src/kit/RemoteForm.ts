@@ -29,25 +29,15 @@ import type { FormFields } from "../FormStore.svelte.ts";
 import { type StandardSchema, standardSchema } from "../Remote.ts";
 import { type Classify, CommandRejected, jsonapiFailure } from "./CommandFailure.ts";
 import { issuesOf, rethrow, toEffect } from "./RunCommand.ts";
+import {
+  type NoRuntime,
+  onRequest,
+  type RequestRuntime,
+  requestRuntime,
+  type WithRuntime,
+} from "./Runtime.ts";
 
-/** Whatever runs a request's Effects with the services `R`: a `ManagedRuntime<R, …>` is one. */
-export interface RemoteRunners<in R> {
-  readonly runPromiseExit: <A, E>(
-    effect: Effect.Effect<A, E, R>,
-    options?: Effect.RunOptions,
-  ) => Promise<Exit.Exit<A, unknown>>;
-}
-
-/**
- * Where a remote form's Effects run: an `effect-sveltekit`
- * `RequestRuntimeProvider` (what `RemoteFunction.withRuntime` takes), or
- * `{ run: () => runtime }` over a `ManagedRuntime` of your own.
- */
-export interface RemoteRuntime<in R> {
-  readonly run: (event: RequestEvent) => RemoteRunners<R>;
-  /** Called once the request's work is done. */
-  readonly disposeAfterResponse?: (event: RequestEvent) => void;
-}
+export type { EffectRunner, NoRuntime, RequestRuntime, WithRuntime } from "./Runtime.ts";
 
 /** A remote form's command: `formAction`'s, whose Effect may need the services of the `runtime`. */
 export type RemoteCommand<I, O, E = never, R = never> = (
@@ -71,16 +61,6 @@ export interface RemoteFormOptions<E = never> {
   readonly translateError?: (cause: Cause.Cause<unknown>) => never;
   /** Overrides how schema issues are worded; give the store the same one. */
   readonly validationFormat?: Issues.LeafFormatter;
-}
-
-/** The `runtime` of a {@link remoteForm} whose refinements and command need the services `R`. */
-export interface WithRuntime<R> {
-  readonly runtime: RemoteRuntime<R>;
-}
-
-/** The `runtime` of a {@link remoteForm} that needs no services: none. */
-export interface NoRuntime {
-  readonly runtime?: never;
 }
 
 /** An encoded form value as SvelteKit types what a remote form posts. */
@@ -122,16 +102,6 @@ function formOver<O>(
   return form(schema, handle);
 }
 
-const withoutServices: RemoteRuntime<never> = {
-  run: () => ({ runPromiseExit: (effect, options) => Effect.runPromiseExit(effect, options) }),
-};
-
-/** The runtime given; only {@link remoteForm}'s overload for a form that needs no services leaves it out. */
-function runtimeOf<R>(runtime?: RemoteRuntime<R>): RemoteRuntime<R>;
-function runtimeOf(runtime: RemoteRuntime<never> = withoutServices): RemoteRuntime<never> {
-  return runtime;
-}
-
 /**
  * A SvelteKit remote form over `builder`. A post is decoded with the builder's
  * schema and checked by its `refineEffect` refinements, then `run` gets the
@@ -157,15 +127,15 @@ export function remoteForm<F extends FormFields, O, E = never>(
 export function remoteForm<F extends FormFields, O, R, E = never>(
   builder: FormBuilder.FormBuilder<F, R>,
   run: RemoteCommand<FormBuilder.Values<F>, O, E, R>,
-  options: RemoteFormOptions<E> & WithRuntime<R>,
+  options: RemoteFormOptions<E> & WithRuntime<RequestRuntime<R>>,
 ): RemoteForm<RemoteInput<F>, O>;
 export function remoteForm<F extends FormFields, O, R, E = never>(
   builder: FormBuilder.FormBuilder<F, R>,
   run: RemoteCommand<FormBuilder.Values<F>, O, E, R>,
-  options: RemoteFormOptions<E> & Partial<WithRuntime<R>> = {},
+  options: RemoteFormOptions<E> & Partial<WithRuntime<RequestRuntime<R>>> = {},
 ): RemoteForm<RemoteInput<F>, O> {
   const { classify = jsonapiFailure, translateError = rethrow, validationFormat } = options;
-  const runtime = runtimeOf(options.runtime);
+  const runtime = requestRuntime(options.runtime);
 
   const command = (
     values: FormBuilder.Values<F>,
@@ -190,10 +160,9 @@ export function remoteForm<F extends FormFields, O, R, E = never>(
         ? Effect.succeed(Result.fail(issues))
         : command(values, event),
     );
-    const exit = await runtime
-      .run(event)
-      .runPromiseExit(program, { signal: event.request.signal })
-      .finally(() => runtime.disposeAfterResponse?.(event));
+    const exit = await onRequest(runtime, event, (runner) =>
+      runner.runPromiseExit(program, { signal: event.request.signal }),
+    );
     return Exit.isFailure(exit) ? translateError(exit.cause) : Result.getOrElse(exit.value, refuse);
   };
 

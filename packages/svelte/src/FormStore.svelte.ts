@@ -1246,11 +1246,16 @@ export class FormStore<
     storeRuntime.runSync(this.#controller.setFieldValidators(this.#withServices(bound)));
   }
 
-  /** Re-validate the whole form against the schema (if one was supplied), plus a builder's `refineEffect` refinements. */
+  /**
+   * Re-validate the whole form against the schema (if one was supplied), plus
+   * a builder's `refineEffect` refinements. Answers whether the browser finds
+   * nothing wrong with it. Errors the server left don't count, since only
+   * sending the form again can tell whether they still hold.
+   */
   validate(): boolean {
     this.#dispatch(Controller.adopt(this.#handOver()));
     this.#dispatch(Controller.validate);
-    return this.isValid;
+    return !Errors.hasErrors(this.#clientErrors);
   }
 
   /**

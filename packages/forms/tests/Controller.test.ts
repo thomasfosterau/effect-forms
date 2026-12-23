@@ -398,6 +398,113 @@ describe("Controller: submissions", () => {
 const statusOf = (form: Controller.FormController<Post, string>, path: FormPath) =>
   Effect.map(get(form), (state) => Controller.fieldStatus(state, path));
 
+const noAdmin = (value: string) => value !== "admin" || "Reserved";
+
+describe("Controller: a field's own validators and the whole form", () => {
+  it.effect("a debounced validation keeps their messages, and doesn't auto-submit over them", () =>
+    Effect.gen(function* () {
+      const sent = yield* Ref.make(0);
+      const form = yield* Controller.make(seed, {
+        schema: Post,
+        mode: { validation: "onChange", debounce: "200 millis", autoSubmit: true },
+        validators: [Validate.on(title, { onChange: noAdmin })],
+        onAutoSubmit: Ref.update(sent, (n) => n + 1),
+      });
+      yield* form.dispatch(Controller.set(title, "admin"));
+      yield* TestClock.adjust("1 second");
+      assert.deepStrictEqual(yield* form.visibleErrorsAt(title), ["Reserved"]);
+      assert.isFalse((yield* get(form)).isValid);
+      assert.strictEqual(yield* Ref.get(sent), 0);
+      yield* form.dispatch(Controller.set(title, "someone"));
+      yield* TestClock.adjust("1 second");
+      assert.deepStrictEqual(yield* form.visibleErrorsAt(title), []);
+      assert.strictEqual(yield* Ref.get(sent), 1);
+    }),
+  );
+
+  it.effect("validating the form keeps what sync, blur and async validators each said", () =>
+    Effect.gen(function* () {
+      const form = yield* Controller.make(seed, {
+        schema: Post,
+        validators: [
+          Validate.on(title, {
+            onChange: noAdmin,
+            onBlur: () => "Unusual",
+            onChangeAsync: () => Effect.succeed("Taken"),
+          }),
+        ],
+      });
+      yield* form.dispatch(Controller.set(title, "admin"));
+      yield* TestClock.adjust("1 second");
+      yield* form.dispatch(Controller.blur(title));
+      yield* form.dispatch(Controller.validate);
+      const messages = clientErrorsAt(yield* get(form), ["title"]);
+      assert.sameMembers([...messages], ["Reserved", "Unusual", "Taken"]);
+      yield* form.dispatch(Controller.adopt({ ...blank, title: "other" }));
+      yield* form.dispatch(Controller.validate);
+      assert.notInclude(clientErrorsAt(yield* get(form), ["title"]), "Reserved");
+    }),
+  );
+
+  it.effect("a validator that passes hides neither the schema's message nor another's", () =>
+    Effect.gen(function* () {
+      const form = yield* Controller.make(seed, {
+        schema: Post,
+        mode: { validation: "onChange" },
+        validators: [
+          Validate.on(title, {
+            onChange: (value) => value !== "ab" || "Reserved",
+            onBlur: () => undefined,
+            onChangeAsync: () => Effect.succeed(true),
+          }),
+        ],
+      });
+      yield* form.dispatch(Controller.set(title, "a"));
+      yield* TestClock.adjust("1 second");
+      assert.lengthOf(clientErrorsAt(yield* get(form), ["title"]), 1);
+      yield* form.dispatch(Controller.set(title, "ab"));
+      yield* form.dispatch(Controller.blur(title));
+      yield* TestClock.adjust("1 second");
+      const messages = clientErrorsAt(yield* get(form), ["title"]);
+      assert.lengthOf(messages, 2);
+      assert.include(messages, "Reserved");
+    }),
+  );
+
+  it.effect("their messages and the dirty flag follow a row that moves", () =>
+    Effect.gen(function* () {
+      const form = yield* Controller.make(State.make<Post, string>({ ...blank, title: "Hello" }), {
+        schema: Post,
+        validators: [Validate.on(rowName(1), { onChange: noAdmin })],
+      });
+      yield* form.dispatch(Controller.set(rowName(1), "admin"));
+      yield* form.dispatch(Controller.move(rows, 1, 0));
+      yield* form.dispatch(Controller.validate);
+      const state = yield* get(form);
+      assert.deepStrictEqual(clientErrorsAt(state, ["rows", 0, "name"]), ["Reserved"]);
+      assert.deepStrictEqual(clientErrorsAt(state, ["rows", 1, "name"]), []);
+      assert.isTrue(state.dirtied["rows[0].name"]);
+      assert.isUndefined(state.dirtied["rows[1].name"]);
+    }),
+  );
+
+  it.effect("an async answer about a row that has moved away is dropped", () =>
+    Effect.gen(function* () {
+      const form = yield* Controller.make(seed, {
+        validators: [
+          Validate.on(rowName(1), {
+            onChangeAsync: () => Effect.as(Effect.sleep("1 second"), "Taken"),
+          }),
+        ],
+      });
+      yield* form.dispatch(Controller.set(rowName(1), "z"));
+      yield* form.dispatch(Controller.removeItem(rows, 0));
+      yield* TestClock.adjust("1 minute");
+      assert.deepStrictEqual(clientErrorsAt(yield* get(form), ["rows", 1, "name"]), []);
+    }),
+  );
+});
+
 describe("Controller: a field's status", () => {
   it.effect("follows the last validation, until the field is edited", () =>
     Effect.gen(function* () {

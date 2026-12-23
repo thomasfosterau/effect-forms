@@ -19,7 +19,7 @@
  * @module effect-forms-svelte/kit/FormAction
  */
 
-import { fail, redirect, type RequestEvent } from "@sveltejs/kit";
+import { type ActionFailure, fail, redirect, type RequestEvent } from "@sveltejs/kit";
 import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -38,6 +38,17 @@ import {
 } from "./CommandFailure.ts";
 import { describedFiles, redactSensitive } from "./Redact.ts";
 import { issuesOf, rethrow, toEffect } from "./RunCommand.ts";
+import {
+  type EffectRunner,
+  effectRunner,
+  type NoRuntime,
+  onRequest,
+  type RequestRuntime,
+  requestRuntime,
+  type WithRuntime,
+} from "./Runtime.ts";
+
+export type { EffectRunner, NoRuntime, RequestRuntime, WithRuntime } from "./Runtime.ts";
 
 type FormState<A, Message = unknown> = State.FormState<A, Message>;
 type FormActionResult<A, Message = unknown> = Result.FormActionResult<A, Message>;
@@ -45,24 +56,23 @@ type FormActionData<A = unknown, Message = unknown> = Result.FormActionData<A, M
 
 /**
  * A schema whose decoding needs no services — what {@link runFormAction} and
- * {@link formAction} accept, since they run the decode at the action's
- * Promise boundary with nothing to provide. The core's `Validate.ServiceFreeSchema`.
+ * {@link formAction} accept without a `runtime`. The core's
+ * `Validate.ServiceFreeSchema`.
  */
 export type ServiceFreeSchema = Validate.ServiceFreeSchema;
 
 /**
- * A command: a Promise-returning function or one returning an `Effect` with
- * no requirements (provide them first, e.g. through a `ManagedRuntime`)
- * that fails with `E`. The request's signal is passed through so Promise
+ * A command: a Promise-returning function or one returning an `Effect` that
+ * fails with `E` and needs the services `R` of the `runtime`. The request's signal is passed through so Promise
  * commands can abandon their own work.
  *
  * A Promise's rejection, or a synchronous throw, reaches the classifier as a
  * {@link CommandRejected} whose `cause` is the original value.
  */
-export type Command<I, O, E = never> = (
+export type Command<I, O, E = never, R = never> = (
   input: I,
   signal: AbortSignal,
-) => Promise<O> | Effect.Effect<O, E>;
+) => Promise<O> | Effect.Effect<O, E, R>;
 
 // ── Idempotent client-id create retry ──────────────────────────────────
 
@@ -72,13 +82,13 @@ const SubmittedId = Schema.Struct({ id: Schema.NonEmptyString });
 /** Decode a command input's own `id`, `None` when it carries no non-empty string `id`. */
 const decodeSubmittedId = Schema.decodeUnknownOption(SubmittedId);
 
-const retryOwnConflict = <I, O, E, F>(
-  create: Command<I, O, E>,
-  fetchExisting: (id: string, signal: AbortSignal) => Promise<O> | Effect.Effect<O, F>,
+const retryOwnConflict = <I, O, E, F, R>(
+  create: Command<I, O, E, R>,
+  fetchExisting: (id: string, signal: AbortSignal) => Promise<O> | Effect.Effect<O, F, R>,
   input: I,
   signal: AbortSignal,
   classify: Classify<E | CommandRejected>,
-): Effect.Effect<O, E | CommandRejected> =>
+): Effect.Effect<O, E | CommandRejected, R> =>
   toEffect(() => create(input, signal)).pipe(
     Effect.catch((error) =>
       Option.match(
@@ -123,7 +133,13 @@ export function idempotentCreate<Input, Output>(
   return async (input, signal = new AbortController().signal) => {
     if (signal.aborted) throw signal.reason;
     const exit = await Effect.runPromiseExit(
-      retryOwnConflict<Input, Output, never, never>(create, fetchExisting, input, signal, classify),
+      retryOwnConflict<Input, Output, never, never, never>(
+        create,
+        fetchExisting,
+        input,
+        signal,
+        classify,
+      ),
       { signal },
     );
     if (Exit.isSuccess(exit)) return exit.value;
@@ -139,18 +155,20 @@ export function idempotentCreate<Input, Output>(
  * `fetchExisting` re-fetches the submitted id (see {@link idempotentCreate}).
  * The re-fetch's own failure `F` is discarded: the original conflict stands.
  */
-export interface IdempotentCreateOptions<O, F = never> {
+export interface IdempotentCreateOptions<O, F = never, R = never> {
   readonly clientId: boolean;
-  readonly fetchExisting: (id: string, signal: AbortSignal) => Promise<O> | Effect.Effect<O, F>;
+  readonly fetchExisting: (id: string, signal: AbortSignal) => Promise<O> | Effect.Effect<O, F, R>;
 }
 
 /**
  * Options for {@link runFormAction} and {@link formAction}, for a command
- * that outputs `O` and fails with `E` (and a re-fetch that fails with `F`).
+ * that outputs `O` and fails with `E` (and a re-fetch that fails with `F`),
+ * each needing the services `R`. Both also take a `runtime` exactly when the
+ * form or the command needs services ({@link WithRuntime}).
  */
-export interface FormActionOptions<A, O, E = never, F = never> {
+export interface FormActionOptions<A, O, E = never, F = never, R = never> {
   /** Retry a client-id create's own 409 as success (see {@link IdempotentCreateOptions}). */
-  readonly idempotent?: IdempotentCreateOptions<O, F>;
+  readonly idempotent?: IdempotentCreateOptions<O, F, R>;
   /**
    * How a command failure is recognised: handed the command's typed error,
    * or a {@link CommandRejected} for a rejection or throw. Defaults to
@@ -245,7 +263,7 @@ const unrecognisedResult = <A, E>(
  * check it. {@link formAction} hands it to SvelteKit's `redirect`, which
  * accepts only a same-origin location (see there).
  */
-export async function runFormAction<
+export function runFormAction<
   S extends ServiceFreeSchema,
   O,
   Message = unknown,
@@ -257,7 +275,38 @@ export async function runFormAction<
   request: Request,
   run: Command<S["Type"], O, E>,
   locationFor: (output: O, input: S["Type"]) => string,
-  options: FormActionOptions<S["Type"] | Blank, O, E, F> = {},
+  options?: FormActionOptions<S["Type"] | Blank, O, E, F> & NoRuntime,
+): Promise<FormActionResult<S["Type"] | Blank>>;
+export function runFormAction<
+  S extends Schema.Top,
+  O,
+  R,
+  Message = unknown,
+  E = never,
+  F = never,
+  Blank = S["Type"],
+>(
+  form: Form.Form<S, Message, Blank, R>,
+  request: Request,
+  run: Command<S["Type"], O, E, R>,
+  locationFor: (output: O, input: S["Type"]) => string,
+  options: FormActionOptions<S["Type"] | Blank, O, E, F, R> & WithRuntime<EffectRunner<R>>,
+): Promise<FormActionResult<S["Type"] | Blank>>;
+export async function runFormAction<
+  S extends Schema.Top,
+  O,
+  R,
+  Message = unknown,
+  E = never,
+  F = never,
+  Blank = S["Type"],
+>(
+  form: Form.Form<S, Message, Blank, R>,
+  request: Request,
+  run: Command<S["Type"], O, E, R>,
+  locationFor: (output: O, input: S["Type"]) => string,
+  options: FormActionOptions<S["Type"] | Blank, O, E, F, R> &
+    Partial<WithRuntime<EffectRunner<R>>> = {},
 ): Promise<FormActionResult<S["Type"] | Blank>> {
   if (request.signal.aborted) throw request.signal.reason;
   const redactOwn = options.redact ?? redactSensitive;
@@ -265,7 +314,7 @@ export async function runFormAction<
   const classify = options.classify ?? jsonapiFailure;
   const program = Effect.flatMap(
     form.submit(request),
-    (submitted): Effect.Effect<FormActionResult<S["Type"] | Blank>, E | CommandRejected> => {
+    (submitted): Effect.Effect<FormActionResult<S["Type"] | Blank>, E | CommandRejected, R> => {
       if (P.isTagged(submitted, "StepAnswered")) {
         const answered = redact(submitted.state);
         return Effect.succeed(
@@ -309,7 +358,9 @@ export async function runFormAction<
   );
   // The Promise boundary: an unrecognised failure under `"throw"` (or a defect
   // anywhere above) rejects with the squashed cause, as a thrown value would.
-  const exit = await Effect.runPromiseExit(program, { signal: request.signal });
+  const exit = await effectRunner(options.runtime).runPromiseExit(program, {
+    signal: request.signal,
+  });
   if (Exit.isSuccess(exit)) return exit.value;
   if (request.signal.aborted) throw request.signal.reason;
   return rethrow(exit.cause);
@@ -319,10 +370,15 @@ export async function runFormAction<
  * A command for {@link formAction}: like {@link Command}, and also handed the
  * `RequestEvent` (for `locals`, `cookies`, `fetch`).
  */
-export type ActionCommand<I, O, E = never> = (
+export type ActionCommand<I, O, E = never, R = never> = (
   input: I,
   event: RequestEvent,
-) => Promise<O> | Effect.Effect<O, E>;
+) => Promise<O> | Effect.Effect<O, E, R>;
+
+/** What {@link formAction} answers: SvelteKit's `fail` or the next step's form, unless it redirects. */
+export type FormAction<A> = (
+  event: RequestEvent,
+) => Promise<ActionFailure<FormActionData<A>> | FormActionData<A>>;
 
 /** Pin an action's return to {@link FormActionData}, so every branch types alike. */
 const actionData = <A>(data: FormActionData<A>): FormActionData<A> => data;
@@ -377,15 +433,47 @@ export function formAction<
   form: Form.Form<S, Message, Blank, never>,
   run: ActionCommand<S["Type"], O, E>,
   locationFor: (output: O, input: S["Type"]) => string,
-  options?: FormActionOptions<S["Type"] | Blank, O, E, F>,
-) {
-  return async (event: RequestEvent) => {
-    const result = await runFormAction(
-      form,
-      event.request,
-      (input) => run(input, event),
-      locationFor,
-      options,
+  options?: FormActionOptions<S["Type"] | Blank, O, E, F> & NoRuntime,
+): FormAction<S["Type"] | Blank>;
+export function formAction<
+  S extends Schema.Top,
+  O,
+  R,
+  Message = unknown,
+  E = never,
+  F = never,
+  Blank = S["Type"],
+>(
+  form: Form.Form<S, Message, Blank, R>,
+  run: ActionCommand<S["Type"], O, E, R>,
+  locationFor: (output: O, input: S["Type"]) => string,
+  options: FormActionOptions<S["Type"] | Blank, O, E, F, R> & WithRuntime<RequestRuntime<R>>,
+): FormAction<S["Type"] | Blank>;
+export function formAction<
+  S extends Schema.Top,
+  O,
+  R,
+  Message = unknown,
+  E = never,
+  F = never,
+  Blank = S["Type"],
+>(
+  form: Form.Form<S, Message, Blank, R>,
+  run: ActionCommand<S["Type"], O, E, R>,
+  locationFor: (output: O, input: S["Type"]) => string,
+  options: FormActionOptions<S["Type"] | Blank, O, E, F, R> &
+    Partial<WithRuntime<RequestRuntime<R>>> = {},
+): FormAction<S["Type"] | Blank> {
+  const runtime = requestRuntime(options.runtime);
+  return async (event) => {
+    const result = await onRequest(runtime, event, (runner) =>
+      runFormAction<S, O, R, Message, E, F, Blank>(
+        form,
+        event.request,
+        (input) => run(input, event),
+        locationFor,
+        { ...options, runtime: runner },
+      ),
     );
     return Match.valueTags(result, {
       Redirect: (redirectResult) => redirect(redirectResult.status, redirectResult.location),

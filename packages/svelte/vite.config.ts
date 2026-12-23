@@ -53,6 +53,7 @@ export default defineConfig(({ mode }) => ({
       "!src/Remote.ts",
       "!src/Validity.ts",
       "!src/kit/RunCommand.ts",
+      "!src/kit/Runtime.ts",
     ],
     // SvelteKit's virtual modules resolve only inside the consumer's
     // SvelteKit build; they are never bundled or resolved here.

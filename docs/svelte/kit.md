@@ -27,7 +27,7 @@ Each module is a namespace of `/kit`, and importable on its own from `/kit/<Modu
 
 ### Commands and failures
 
-A page action command is `(input, event) => Promise<O> | Effect<O, E>`; a framework-neutral `runFormAction` command is `(input, signal) => Promise<O> | Effect<O, E>`. An Effect command must have no requirements left, and its typed failure `E` reaches the classifier as itself. A Promise's rejection (or a synchronous throw) reaches it as a `CommandFailure.CommandRejected` whose `cause` is the original value; `unrecognised: "throw"` and `idempotentCreate` rethrow that original value, not the wrapper. Provide them first, e.g. with the application's `ManagedRuntime`. `locationFor(output, input)` builds the redirect, and must return a same-origin path such as `/organisations/${id}`. SvelteKit 3's `redirect` rejects an external location unless it is given `{ external }`, which `formAction` never passes, so an absolute URL on another origin (or a protocol-relative `//host/...`) makes the action throw an `Error` after the command has run. To send the user off-site, redirect to a same-origin route that performs the external redirect itself. `runFormAction` returns the location unchecked.
+A page action command is `(input, event) => Promise<O> | Effect<O, E, R>`; a framework-neutral `runFormAction` command is `(input, signal) => Promise<O> | Effect<O, E, R>`. An Effect command that needs services takes a [`runtime`](#services), and its typed failure `E` reaches the classifier as itself. A Promise's rejection (or a synchronous throw) reaches it as a `CommandFailure.CommandRejected` whose `cause` is the original value; `unrecognised: "throw"` and `idempotentCreate` rethrow that original value, not the wrapper. `locationFor(output, input)` builds the redirect, and must return a same-origin path such as `/organisations/${id}`. SvelteKit 3's `redirect` rejects an external location unless it is given `{ external }`, which `formAction` never passes, so an absolute URL on another origin (or a protocol-relative `//host/...`) makes the action throw an `Error` after the command has run. To send the user off-site, redirect to a same-origin route that performs the external redirect itself. `runFormAction` returns the location unchecked.
 
 `runFormAction` and `formAction` run validation and the command with the request's `AbortSignal`. Aborting the request interrupts async refinements and Effect command fibers, and Promise commands receive the same signal so they can abort their own work. An aborted action rejects with `request.signal.reason` instead of logging an unrecognised failure or answering 500. Standalone `idempotentCreate` returns a function accepting an optional second `signal` argument, forwarded to both `create` and `fetchExisting`.
 
@@ -39,6 +39,20 @@ A page action command is `(input, event) => Promise<O> | Effect<O, E>`; a framew
 - A `CommandRejected`: its `cause`, by the rules above.
 
 Anything else, and any defect in an Effect command, is unexpected. By default it is logged (`Effect.logError`) and becomes `fail(500, { message })` with the generic message `Request could not be completed`, so no driver, SQL or upstream error text reaches the browser. Pass `unrecognised: "throw"` to hand it to `handleError` instead, or `unrecognised: "expose-message"` to answer with the cause's own `Error` message, for commands whose errors are known to be safe to show. `classify` replaces the classifier; compose with `CommandFailure.jsonapiFailure` to extend it. `idempotent: { clientId, fetchExisting }` turns on the client-id retry, using the same classifier to recognise a 409. Standalone `idempotentCreate` accepts an optional third `classify` argument. Action-only routes can pass a classifier as `userFixableMessage(cause, fallback, classify)`; its default composes `jsonapiFailure` with the legacy `HttpError` 400 case, and only classified 400, 409 and 422 failures redirect with a message.
+
+### Services
+
+A form whose refinements or schema need services, or a command that does, takes a `runtime`. Validation, the command and the re-fetch of `idempotent` all run on it, so its tracer and loggers apply too. For a `ManagedRuntime` of your own:
+
+```ts
+export const actions = {
+  default: formAction(signupForm, (input) => Accounts.create(input), () => "/welcome", {
+    runtime: { run: () => appRuntime },
+  }),
+};
+```
+
+`run` receives the `RequestEvent`, and `disposeAfterResponse`, where there is one, is called once the action has answered. That is the shape of `effect-sveltekit`'s `RequestRuntimeProvider`, so that one works as it is. `runFormAction` has no event, so its `runtime` is the `ManagedRuntime` itself. The option is required exactly when something needs a service; a form and command that need none can still take it, for its tracer and loggers. [Remote forms](#remote-forms) take the same option.
 
 ### Redaction
 
@@ -113,9 +127,9 @@ export const createPost = remoteForm(post, async (values) => {
 - **After success.** SvelteKit follows a redirect, or reruns the page's `load` functions. The store then takes what was sent as saved. It isn't cleared, as SvelteKit's own handler would: call `form.reset()` in `onUpdated` for that. The command's output is `createPost.result`.
 - **Several on a page.** Give each store its own instance, `remote: createPost.for(row.id)`. The form's `id` comes from it.
 
-#### Services
+#### Services in a remote form
 
-A command or refinement that needs services takes a `runtime`. It has the shape of `effect-sveltekit`'s `RequestRuntimeProvider`, so that one works as it is, with `SvelteKit.translate` for `translateError`. For a `ManagedRuntime` of your own:
+A command or refinement that needs services takes a `runtime`, as [`formAction`'s do](#services). With `effect-sveltekit`'s `RequestRuntimeProvider`, pass `SvelteKit.translate` as `translateError`. For a `ManagedRuntime` of your own:
 
 ```ts
 export const createPost = remoteForm(post, (values) => Posts.create(values), {
