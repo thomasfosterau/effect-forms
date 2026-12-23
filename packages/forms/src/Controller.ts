@@ -62,6 +62,14 @@ export interface InputIssue {
   readonly isUnreadable: boolean;
 }
 
+/** What a field's own validators say of one value. */
+export interface FieldFindings {
+  /** The value they judged; the messages say nothing of any other. */
+  readonly value: Path.FormValue;
+  /** The messages of each validator that has run on it, keyed by the name it is registered under. */
+  readonly messages: Readonly<Record<string, ReadonlyArray<string>>>;
+}
+
 /** Whether a field has been judged as it now stands. */
 export interface Verdict {
   readonly path: FormPath;
@@ -100,6 +108,12 @@ export interface ControllerState<A, Message = unknown> {
   readonly validating: Readonly<Record<string, number>>;
   /** What the inputs themselves find wrong, keyed by `Path.toString`: see {@link reportInput}. */
   readonly inputIssues: Readonly<Record<string, InputIssue>>;
+  /**
+   * What the fields' own validators say, keyed by `Path.toString`. It is part
+   * of the client errors already; kept apart too, so that validating the whole
+   * form replaces only what the schema says.
+   */
+  readonly fieldFindings: Readonly<Record<string, FieldFindings>>;
   /** Where the last refinements run reported issues, so the next can clear exactly those. */
   readonly refinementPaths: ReadonlyArray<FormPath>;
   /**
@@ -654,6 +668,55 @@ const withInputIssues = (
     return Errors.replaceAt(tree, path, withInputIssue(inputIssues, path, messages));
   });
 
+/** What the own validators of the field at `path` say of the value it now has. */
+const ownMessages = <A extends Path.FormValue, Message>(
+  state: ControllerState<A, Message>,
+  path: FormPath,
+): ReadonlyArray<string> =>
+  R.get(state.fieldFindings, Path.toString(path)).pipe(
+    Option.filter(({ value }) => deepEqual(value, Path.getAt(state.data, path))),
+    Option.match({
+      onNone: () => [],
+      onSome: ({ messages }) => Arr.flatten(R.values(messages)),
+    }),
+  );
+
+/** The client error tree where the schema finds `errors`: the fields' own validators' messages join them. */
+const clientErrorsOf = <A extends Path.FormValue, Message>(
+  state: ControllerState<A, Message>,
+  errors: Errors.FormErrors,
+): Errors.FormErrors =>
+  withInputIssues(
+    Arr.reduce(R.keys(state.fieldFindings), errors, (tree, key) => {
+      const path = Path.fromString(key);
+      const messages = Option.getOrElse(Errors.getError(tree, path), () => []);
+      return Errors.replaceAt(tree, path, Arr.dedupe([...messages, ...ownMessages(state, path)]));
+    }),
+    state.inputIssues,
+  );
+
+/** `state` with `messages` as what the validator `name` of the field at `path` says of its value. */
+const withFinding = <A extends Path.FormValue, Message>(
+  state: ControllerState<A, Message>,
+  path: FormPath,
+  name: string,
+  messages: ReadonlyArray<string>,
+): ControllerState<A, Message> => {
+  const key = Path.toString(path);
+  const value = Path.getAt(state.data, path);
+  const others = R.get(state.fieldFindings, key).pipe(
+    Option.filter((found) => deepEqual(found.value, value)),
+    Option.match({ onNone: () => ({}), onSome: (found) => found.messages }),
+  );
+  return {
+    ...state,
+    fieldFindings: {
+      ...state.fieldFindings,
+      [key]: { value, messages: { ...others, [name]: messages } },
+    },
+  };
+};
+
 /** Whether `verdict` says anything about the field at `path`. */
 const covers = (verdict: Verdict, path: FormPath): boolean =>
   Path.isUnder(path, verdict.path) && (verdict.isDeep || path.length === verdict.path.length);
@@ -673,17 +736,38 @@ const withVerdict = <A, Message>(
   ],
 });
 
-/** `state` with a field's own validators' `messages` in place, which judge that field alone. */
+/** `state` with `messages` as all the client says of the field at `path`, which judges that field alone. */
 const withFieldMessages = <A, Message>(
   state: ControllerState<A, Message>,
   path: FormPath,
   messages: ReadonlyArray<string>,
 ): ControllerState<A, Message> =>
-  withVerdict(withClientMessages(state, path, withInputIssue(state.inputIssues, path, messages)), {
-    path,
-    isDeep: false,
-    isJudged: true,
+  withVerdict(
+    withClientMessages(state, path, withInputIssue(state.inputIssues, path, Arr.dedupe(messages))),
+    { path, isDeep: false, isJudged: true },
+  );
+
+/** {@link withFinding}, with the field's errors following: what else the client says of it stays. */
+const withOwnMessages = <A extends Path.FormValue, Message>(
+  state: ControllerState<A, Message>,
+  path: FormPath,
+  name: string,
+  messages: ReadonlyArray<string>,
+): ControllerState<A, Message> => {
+  // What they said of an earlier value may still be on show, and goes too.
+  const before = Option.match(R.get(state.fieldFindings, Path.toString(path)), {
+    onNone: () => [],
+    onSome: ({ messages: last }) => Arr.flatten(R.values(last)),
   });
+  const found = withFinding(state, path, name, messages);
+  const input = R.get(state.inputIssues, Path.toString(path));
+  const rest = Arr.filter(
+    Option.getOrElse(Errors.getError(state.errors.client, path), () => []),
+    (message) =>
+      !Arr.contains(before, message) && !Option.exists(input, (issue) => issue.message === message),
+  );
+  return withFieldMessages(found, path, [...rest, ...ownMessages(found, path)]);
+};
 
 /** The {@link FieldStatus} of the field at `path`, by its own messages (shown or not). */
 export const fieldStatus = (
@@ -713,6 +797,7 @@ const initialState = <A, Message>(
   dirtied: {},
   validating: {},
   inputIssues: {},
+  fieldFindings: {},
   refinementPaths: [],
   verdicts: source.isPosted ? wholeForm : [],
   hasValidated: source.isPosted,
@@ -757,24 +842,25 @@ const withApplied = <A extends Path.FormValue, Message>(
     onNone: () => ({ ...written, dirtied }),
     onSome: (map) => ({
       ...written,
-      dirtied,
+      dirtied: Path.remapKeyedRecord(dirtied, path, map),
       errors: {
         client: Errors.remapIndices(state.errors.client, path, map),
         server: Errors.remapIndices(state.errors.server, path, map),
       },
       touched: Path.remapKeyedRecord(state.touched, path, map),
       inputIssues: Path.remapKeyedRecord(state.inputIssues, path, map),
+      fieldFindings: Path.remapKeyedRecord(state.fieldFindings, path, map),
     }),
   });
 };
 
 /** The state after a refinements run answered `issues`: the previous run's messages go, these come. */
-const withRefinements = <A, Message>(
+const withRefinements = <A extends Path.FormValue, Message>(
   state: ControllerState<A, Message>,
   issues: ReadonlyArray<FormIssue>,
 ): ControllerState<A, Message> => {
   const cleared = Arr.reduce(state.refinementPaths, state.errors.client, (client, path) =>
-    Errors.replaceAt(client, path, []),
+    Errors.replaceAt(client, path, ownMessages(state, path)),
   );
   return judged({
     ...state,
@@ -815,6 +901,7 @@ const afterReset = <A, Message>(
     dirtied: {},
     validating: {},
     inputIssues: {},
+    fieldFindings: {},
     refinementPaths: [],
     verdicts: [],
     hasValidated: false,
@@ -843,6 +930,7 @@ const afterHydrate = <A, Message>(
     settled: data,
     errors: { client: Errors.noErrors, server: from.errors },
     inputIssues: {},
+    fieldFindings: {},
     verdicts: from.isPosted ? wholeForm : [],
     hasValidated: from.isPosted,
     isValid: from.isValid,
@@ -862,7 +950,7 @@ interface StepJudgement<A, Message> {
  * passed. The other steps' errors stay; what the server said of this one stays
  * too, but doesn't hold the user back.
  */
-const afterStep = <A, Message>(
+const afterStep = <A extends Path.FormValue, Message>(
   state: ControllerState<A, Message>,
   issues: ReadonlyArray<FormIssue>,
   steps: Steps.StepList,
@@ -871,15 +959,16 @@ const afterStep = <A, Message>(
   const isHere = (path: FormPath): boolean => Option.contains(Steps.ofPath(steps, path), id);
   const passed =
     Arr.isReadonlyArrayEmpty(issues) &&
-    !Arr.some(R.keys(state.inputIssues), (key) => isHere(Path.fromString(key)));
+    !Arr.some(R.keys(state.inputIssues), (key) => isHere(Path.fromString(key))) &&
+    !Arr.some(R.keys(state.fieldFindings), (key) => {
+      const path = Path.fromString(key);
+      return isHere(path) && Arr.isReadonlyArrayNonEmpty(ownMessages(state, path));
+    });
   const elsewhere = Arr.filter(
     Errors.flattenErrors(state.errors.client),
     ({ path }) => Arr.isReadonlyArrayNonEmpty(path) && !isHere(path),
   );
-  const client = withInputIssues(
-    Errors.issuesToErrors([...elsewhere, ...issues]),
-    state.inputIssues,
-  );
+  const client = clientErrorsOf(state, Errors.issuesToErrors([...elsewhere, ...issues]));
   const onward = passed ? Steps.after(steps, id) : Option.none();
   const errors = { ...state.errors, client };
   const verdictPaths: ReadonlyArray<FormPath> = Option.match(
@@ -955,6 +1044,7 @@ const afterSubmit = <A, Message>(
     initial: Option.getOrElse(applied.rebaseTo, () => state.initial),
     touched: Option.isSome(applied.rebaseTo) ? {} : state.touched,
     errors: { client: Errors.noErrors, server: errors },
+    fieldFindings: {},
     verdicts: wholeForm,
     hasValidated: true,
     message: Option.fromUndefinedOr(update.message),
@@ -1097,34 +1187,53 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
       );
     });
 
+    /** Whether the whole form validates on a change: in `onChange` mode, once tainted or posted. */
+    const validatesOnChange = (s: S): boolean =>
+      mode.validation === "onChange" &&
+      (s.isPosted || isAnyTainted(computeTainted(s.initial, s.data)));
+    const debounce = Option.filter(mode.debounce, (ms) => ms > 0);
+
     /**
-     * Run the field's validators for `trigger`. A posted field with no sync
-     * validator falls back to the schema's messages for it, when
-     * `mode.revalidate` names the trigger.
+     * Run the field's validators for `trigger`. The schema's messages for the
+     * field join theirs where it is judged at once: in a posted form, when
+     * `mode.revalidate` names the trigger, or in undebounced `onChange` mode.
      */
     const runTrigger = Effect.fnUntraced(function* (path: FormPath, trigger: FieldTrigger) {
-      const { data, isPosted } = yield* current;
+      const before = yield* current;
       const run = Option.map(R.get(yield* Ref.get(fieldValidators), Path.toString(path)), (bound) =>
-        bound.resolve(trigger, data),
+        bound.resolve(trigger, before.data),
       );
       const sync = Option.flatMap(run, (r) => r.sync);
-      const revalidates = mode.revalidate === (trigger === "change" ? "onChange" : "onBlur");
-      const messages = Option.isSome(sync)
-        ? Option.some(messagesOf(sync.value))
-        : isPosted && revalidates && hasSchema
-          ? Option.some(Option.getOrElse(Errors.getError(yield* schemaErrors(), path), () => []))
-          : Option.none();
-      if (Option.isSome(messages)) {
-        yield* update((s) => ({
-          ...withFieldMessages(s, path, messages.value),
-          hasValidated: true,
-        }));
+      const found = Option.map(sync, messagesOf);
+      const revalidates =
+        before.isPosted && mode.revalidate === (trigger === "change" ? "onChange" : "onBlur");
+      const isJudgedNow =
+        trigger === "change" && Option.isNone(debounce) && validatesOnChange(before);
+      if (Option.isSome(found) && trigger === "blur") {
+        // The value is the one already judged, so what else is said of it stands.
+        yield* update((s) => withOwnMessages(s, path, trigger, found.value));
+      } else if (Option.isSome(found)) {
+        yield* update((s) => {
+          const next = withFinding(s, path, trigger, found.value);
+          return withFieldMessages(next, path, ownMessages(next, path));
+        });
+      }
+      const isJudged = hasSchema && (revalidates || isJudgedNow);
+      if (isJudged) {
+        const messages = Option.getOrElse(Errors.getError(yield* schemaErrors(), path), () => []);
+        yield* update((s) => withFieldMessages(s, path, [...messages, ...ownMessages(s, path)]));
       }
       const async = Option.flatMap(run, (r) => r.async);
-      if (Option.isSome(async)) {
+      if (isJudged || Option.isSome(found) || Option.isSome(async)) {
         yield* update((s) => ({ ...s, hasValidated: true }));
+      }
+      if (Option.isSome(async)) {
+        const value = Path.getAt(before.data, path);
         yield* runValidator(validatorKey(path, trigger), async.value, (s, issues) =>
-          judged(withFieldMessages(s, path, messagesOf(issues))),
+          // An array edit may have put another row at `path` meanwhile.
+          deepEqual(value, Path.getAt(s.data, path))
+            ? judged(withOwnMessages(s, path, `${trigger}Async`, messagesOf(issues)))
+            : s,
         );
       }
       yield* update(judged);
@@ -1143,7 +1252,7 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
         yield* update((s) =>
           judged({
             ...s,
-            errors: { ...s.errors, client: withInputIssues(errors, s.inputIssues) },
+            errors: { ...s.errors, client: clientErrorsOf(s, errors) },
             verdicts: wholeForm,
             hasValidated: true,
           }),
@@ -1177,7 +1286,7 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
       const { data, step } = yield* current;
       if (steps === undefined || Option.isNone(step)) {
         yield* validateNow();
-        return (yield* current).isValid;
+        return !Errors.hasErrors((yield* current).errors.client);
       }
       const issues = yield* stepIssues(steps, step.value, data);
       const now = yield* current;
@@ -1199,9 +1308,8 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
 
     /**
      * Handle a change at each of `paths`. In `onChange` mode a tainted or
-     * posted form also validates as a whole: after the debounce, or at once —
-     * before the fields' own validators, whose messages it would replace, and
-     * the auto-submit after both.
+     * posted form also validates as a whole, after the debounce or at once; the
+     * auto-submit comes after that and the fields' own validators.
      */
     const handleChange = Effect.fnUntraced(function* (paths: ReadonlyArray<FormPath>) {
       yield* update((before) =>
@@ -1209,11 +1317,7 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
           withVerdict(next, { path, isDeep: true, isJudged: false }),
         ),
       );
-      const s = yield* current;
-      const validates =
-        mode.validation === "onChange" &&
-        (s.isPosted || isAnyTainted(computeTainted(s.initial, s.data)));
-      const debounce = Option.filter(mode.debounce, (ms) => ms > 0);
+      const validates = validatesOnChange(yield* current);
       if (validates) {
         yield* Option.match(debounce, {
           onNone: () => validateNow(),
@@ -1277,7 +1381,7 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
                     }),
                   },
                   path,
-                  messages,
+                  [...messages, ...ownMessages(s, path)],
                 ),
                 hasValidated: true,
               }),
@@ -1303,6 +1407,7 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
                 data,
                 settled: data,
                 errors: Errors.emptySourced,
+                fieldFindings: {},
                 verdicts: [],
               }),
             }),

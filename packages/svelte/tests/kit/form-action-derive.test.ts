@@ -3,8 +3,13 @@
  * applications' `form-action-derive.test.ts`, against the real
  * `@sveltejs/kit` `redirect()` / `fail()`.
  */
-import { isRedirect } from "@sveltejs/kit";
-import { Form } from "@thomasfosterau/effect-forms";
+import { isRedirect, type RequestEvent } from "@sveltejs/kit";
+import { Form, FormBuilder } from "@thomasfosterau/effect-forms";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
+import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Schema from "effect/Schema";
 import { afterEach, assert, describe, expect, it, vi } from "vite-plus/test";
 import { formAction, runFormAction } from "../../src/kit/FormAction.ts";
@@ -87,6 +92,57 @@ describe("formAction (derived SvelteKit page action)", () => {
       data: { message: "Request could not be completed" },
     });
     expectRejectedLog(logs, failure);
+  });
+});
+
+describe("a runtime of the application's own", () => {
+  class Names extends Context.Service<Names, { readonly taken: string }>()("test/Names") {}
+  const logged = vi.fn<() => void>();
+  const app = ManagedRuntime.make(
+    Layer.mergeAll(
+      Layer.succeed(Names)({ taken: "Acme" }),
+      Logger.layer([Logger.make(() => logged())]),
+    ),
+  );
+  const checked = Form.fromBuilder(
+    FormBuilder.empty
+      .addField("name", Schema.NonEmptyString)
+      .refineEffect(["name"], ({ name }) =>
+        Effect.map(Names, ({ taken }) =>
+          name === taken ? { path: ["name"], issue: "Taken" } : undefined,
+        ),
+      ),
+  );
+  const greet = ({ name }: { readonly name: string }) =>
+    Effect.map(Names, ({ taken }) => `${name}-not-${taken}`);
+
+  it("runs the refinements and the command, and disposes it whatever happens", async () => {
+    const run = vi.fn<(event: RequestEvent) => typeof app>(() => app);
+    const disposeAfterResponse = vi.fn<(event: RequestEvent) => void>();
+    const action = formAction(checked, greet, (slug) => `/${slug}`, {
+      runtime: { run, disposeAfterResponse },
+    });
+    expect(await action(event({ name: "Acme" }))).toMatchObject({
+      status: 400,
+      data: { form: { errors: { name: ["Taken"] } } },
+    });
+    await expect(action(event({ name: "Umbrella" }))).rejects.toMatchObject({
+      location: "/Umbrella-not-Acme",
+    });
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(disposeAfterResponse).toHaveBeenCalledTimes(2);
+  });
+
+  it("logs an unrecognised failure with its loggers", async () => {
+    const result = await runFormAction(
+      checked,
+      post({ name: "Umbrella" }),
+      () => Effect.andThen(Names, Effect.fail("boom")),
+      () => "/",
+      { runtime: app },
+    );
+    expect(result).toMatchObject({ _tag: "Error", status: 500 });
+    expect(logged).toHaveBeenCalledTimes(1);
   });
 });
 

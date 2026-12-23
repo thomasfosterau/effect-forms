@@ -180,6 +180,30 @@ describe("a failed submission", () => {
     await focused("signup-email");
   });
 
+  it.each([
+    ["a field", { email: ["Already registered"] }],
+    ["the form", { _errors: ["Try again"] }],
+  ])("sends again after the server reported an error on %s", async (_, errors) => {
+    const filled = { ...blank, author: { name: "Ada" }, email: "ada@example.test" };
+    const refusal = Result.failure<typeof blank, string>(
+      State.invalid(filled, { errors, isPosted: true }),
+    );
+    const send = vi.fn<() => Promise<typeof refusal>>(async () => refusal);
+    const stores: Array<SignupStore> = [];
+    const { store } = mountForm({
+      submit: send,
+      onSubmit: ({ cancel }) => {
+        if (stores[0]?.validate() === false) cancel();
+      },
+    });
+    stores.push(store);
+    store.data = filled;
+    await submit(store);
+    expect(store.isValid).toBe(false);
+    await submit(store);
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
   it("stays put when the submission is cancelled for another reason, or answers an error", async () => {
     const cancelled = mountForm({ onSubmit: ({ cancel }) => cancel() });
     const before = document.activeElement;
