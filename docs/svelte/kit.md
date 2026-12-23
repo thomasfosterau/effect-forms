@@ -41,7 +41,7 @@ Anything else, and any defect in an Effect command, is unexpected. By default it
 
 ### Redaction
 
-`redact` runs on every state echoed back to the browser (an invalid submission and a routed command failure), whose `data` is otherwise the submitted values. It defaults to `redactSensitive`, which blanks every string under a field whose name contains a word such as `password`, `passphrase`, `passcode`, `secret`, `pin`, `otp`, `cvc` or `cvv` (in camelCase, snake_case or kebab-case: `newPassword`, `client_secret`), and drops every posted `File`. A `redact` of your own replaces the default, so compose with it to keep that: `redact: (state) => blankApiKey(redactSensitive(state))`. Pass `redact: (state) => state` only if the form holds no secrets at all.
+`redact` runs on every state echoed back to the browser (an invalid submission and a routed command failure), whose `data` is otherwise the submitted values. It defaults to `redactSensitive`, which blanks every string under a field whose name contains a word such as `password`, `passphrase`, `passcode`, `secret`, `pin`, `otp`, `cvc` or `cvv` (in camelCase, snake_case or kebab-case: `newPassword`, `client_secret`), and replaces every posted `File` with its `{ name, size, type }` (or drops it, under such a field). Any `File` a `redact` of your own leaves in is replaced the same way, because SvelteKit can't serialise one. A `redact` of your own replaces the default, so compose with it to keep that: `redact: (state) => blankApiKey(redactSensitive(state))`. Pass `redact: (state) => state` only if the form holds no secrets at all.
 
 ### Worked example: a login action
 

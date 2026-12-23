@@ -321,6 +321,76 @@ export interface Submission<A, Message> {
   readonly resolve: (result: FormActionResult<A, Message>) => void;
 }
 
+/** `files` as the `FileList` an input takes, or `null` where there is none to build (on a server). */
+const toFileList = (files: ReadonlyArray<File>): HTMLInputElement["files"] => {
+  if (P.isUndefined(globalThis.DataTransfer)) return null;
+  const transfer = new DataTransfer();
+  files.forEach((file) => transfer.items.add(file));
+  return transfer.files;
+};
+
+const isFile = <T>(value: T): value is T & File =>
+  !P.isUndefined(globalThis.File) && value instanceof File;
+
+/**
+ * `files` as a file field that has `held` holds them: a list where the field is
+ * one, else the first of them, or `undefined` for none.
+ */
+function asFieldValue<V>(held: Option.Option<V>, files: ReadonlyArray<File>, isList: boolean): V;
+function asFieldValue(
+  held: Option.Option<Path.FormValue>,
+  files: ReadonlyArray<File>,
+  isList: boolean,
+): Path.FormValue {
+  return isList || Option.exists(held, Arr.isArray) ? files : files[0];
+}
+
+/** How a {@link FilesHandle} reads and writes its field. */
+interface FileAccess {
+  readonly read: () => ReadonlyArray<File>;
+  readonly write: (files: ReadonlyArray<File>) => void;
+}
+
+/**
+ * The files of one field, returned by {@link FormStore.files}: bind `list` to
+ * the input, and read or change `value`.
+ *
+ * ```svelte
+ * <input {...attachments.attrs()} type="file" bind:files={files.list} />
+ * {#each files.value as file, i}
+ *   <button type="button" onclick={() => (files.value = files.value.toSpliced(i, 1))}>
+ *     Remove {file.name}
+ *   </button>
+ * {/each}
+ * ```
+ */
+export class FilesHandle {
+  readonly #field: FileAccess;
+  readonly #list: HTMLInputElement["files"] = $derived.by(() => toFileList(this.value));
+
+  constructor(field: FileAccess) {
+    this.#field = field;
+  }
+
+  /** The chosen files: none or one, for a field that holds a single file. */
+  get value(): ReadonlyArray<File> {
+    return this.#field.read();
+  }
+
+  set value(files: ReadonlyArray<File>) {
+    this.#field.write([...files]);
+  }
+
+  /** The same files as the input's own `FileList`, for `bind:files`. */
+  get list(): HTMLInputElement["files"] {
+    return this.#list;
+  }
+
+  set list(files: HTMLInputElement["files"]) {
+    this.value = Arr.fromIterable(files ?? []);
+  }
+}
+
 /** Options for {@link createForm}. */
 export interface FormOptions<S extends Validate.ServiceFreeSchema, A, Message, R = never> {
   /** The schema to validate against in the browser (defaults to the bound schema). */
@@ -507,12 +577,17 @@ const defaultSubmit = <A, Message>(
  */
 const storeRuntime = ManagedRuntime.make(FetchHttpClient.layer);
 
+/** The `<form>` attribute that lets its file inputs post; empty for a form with none. */
+export interface FormEncoding {
+  readonly enctype?: "multipart/form-data";
+}
+
 /**
  * The spreadable `<form>` attributes {@link FormStore.props} answers: the
  * `post` method, the configured `action` (when one is set), and the
  * progressive-enhancement submit handler under a Svelte attachment key.
  */
-export interface FormProps {
+export interface FormProps extends FormEncoding {
   readonly method: "post";
   readonly action?: string;
   readonly [attachmentKey: symbol]: Attachment<HTMLFormElement>;
@@ -840,16 +915,26 @@ export class FormStore<
     this.#dispatch({ ...edit, apply: () => Option.some({ ...applied.value, data }) });
   }
 
+  /** The `enctype` the form must post in to send its file inputs; empty for a form with none. */
+  get encoding(): FormEncoding {
+    return Constraints.hasFileInput(this.constraints) ? { enctype: "multipart/form-data" } : {};
+  }
+
   /**
    * Spreadable attributes for the `<form>` element: `<form {...form.props}>`.
-   * Sets `method="post"` (and `action`, if configured) and attaches the
+   * Sets `method="post"` (and `action`, if configured, and the {@link encoding}
+   * that file inputs need) and attaches the
    * progressive-enhancement submit handler via a Svelte attachment.
    */
   get props(): FormProps {
-    const action = this.#options.action;
-    return action === undefined
-      ? { method: "post", [this.#attachmentKey]: this.#enhanceAttachment }
-      : { method: "post", action, [this.#attachmentKey]: this.#enhanceAttachment };
+    const { action } = this.#options;
+    const props: Mutable<FormProps> = {
+      method: "post",
+      ...this.encoding,
+      [this.#attachmentKey]: this.#enhanceAttachment,
+    };
+    if (action !== undefined) props.action = action;
+    return props;
   }
 
   /**
@@ -978,6 +1063,27 @@ export class FormStore<
   /** The value of the field the lens `at` names. */
   get<V>(at: LensAt<A, V>): V {
     return resolveAt(at, this.root).get(this.data);
+  }
+
+  /**
+   * The files of the field `at` names — one file or a list — for its input's
+   * `bind:files`. See {@link FilesHandle}.
+   */
+  files<V>(at: At<A, V>): FilesHandle {
+    const focus = resolveAt(at, this.root);
+    return new FilesHandle({
+      read: () =>
+        Arr.filter(
+          Arr.flatMap(Option.toArray(focus.getOption(this.data)), (held) =>
+            Arr.isArray(held) ? held : [held],
+          ),
+          isFile,
+        ),
+      write: (files) => {
+        const isList = this.constraintAt(focus).multiple === true;
+        this.set(focus, asFieldValue(focus.getOption(this.data), files, isList));
+      },
+    });
   }
 
   /** The value of the field `at` names, or `None` where its focus finds nothing. */
@@ -1477,6 +1583,7 @@ export class FormStore<
    * form posts normally.
    */
   enhance = (node: HTMLFormElement) => {
+    this.#ensureEnctype(node);
     const handleSubmit = (event: SubmitEvent): void => {
       event.preventDefault();
       void this.#runSubmit(node, Option.fromNullishOr(event.submitter), false);
@@ -1525,6 +1632,21 @@ export class FormStore<
       },
     };
   };
+
+  /** Give a form with file inputs the {@link encoding} it needs without JavaScript, or say that it has another. */
+  #ensureEnctype(node: HTMLFormElement): void {
+    const { enctype } = this.encoding;
+    if (enctype === undefined || node.enctype === enctype) return;
+    if (!node.hasAttribute("enctype")) {
+      node.enctype = enctype;
+      return;
+    }
+    storeRuntime.runSync(
+      Effect.logWarning(
+        `The form "${this.id}" has file inputs, so it needs enctype="${enctype}", not "${node.enctype}": without JavaScript its files won't be sent.`,
+      ),
+    );
+  }
 
   /** Attachment form of {@link FormStore.enhance} for {@link FormStore.props}. */
   readonly #enhanceAttachment = (node: Element): (() => void) => {

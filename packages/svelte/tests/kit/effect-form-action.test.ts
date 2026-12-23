@@ -1,5 +1,5 @@
 /** `runFormAction`, driven with a fake command rather than an API client. */
-import { Errors, Form, FormBuilder, State } from "@thomasfosterau/effect-forms";
+import { Errors, FileField, Form, FormBuilder, State } from "@thomasfosterau/effect-forms";
 import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -711,7 +711,7 @@ describe("redactSensitive", () => {
     });
   });
 
-  it("drops posted files and keeps class instances whole", () => {
+  it("describes posted files, dropping secret ones, and keeps class instances whole", () => {
     class Money {
       constructor(readonly cents: number) {}
     }
@@ -719,10 +719,15 @@ describe("redactSensitive", () => {
     const state = State.make({
       avatar: new File(["x"], "a.png"),
       attachments: [new File(["y"], "b.txt"), "kept"],
+      secret: new File(["z"], "key.pem"),
       pin: price,
     });
     const { data } = redactSensitive(state);
-    expect(data).toEqual({ attachments: ["kept"], pin: price });
+    expect(data).toEqual({
+      avatar: { name: "a.png", size: 1, type: "" },
+      attachments: [{ name: "b.txt", size: 1, type: "" }, "kept"],
+      pin: price,
+    });
     expect(data.pin).toBe(price);
   });
 });
@@ -752,6 +757,38 @@ describe("runFormAction's default redaction", () => {
     Arr.forEach([invalid, routed], (result) => {
       assert(P.isTagged(result, "Failure"));
       expect(result.state.data).toMatchObject({ password: "" });
+    });
+  });
+});
+
+const Json = Schema.fromJsonString(Schema.Unknown);
+
+const postCv = () => {
+  const body = new FormData();
+  body.append("title", "");
+  body.append("cv", new File(["%PDF"], "cv.pdf", { type: "application/pdf" }));
+  return new Request("https://example.test/upload", { method: "POST", body });
+};
+
+describe("runFormAction with a posted file", () => {
+  const upload = Form.fromBuilder(
+    FormBuilder.empty
+      .addField("title", Schema.NonEmptyString)
+      .addField("cv", FileField.make({ accept: [".pdf"] })),
+  );
+  it("answers state that serialises, whatever redact is given", async () => {
+    const results = [
+      await runFormAction(upload, postCv(), async () => "x", String),
+      await runFormAction(upload, postCv(), async () => "x", String, { redact: (state) => state }),
+    ];
+    Arr.forEach(results, (result) => {
+      assert(P.isTagged(result, "Failure"));
+      const { data } = result.state;
+      expect(data).toEqual({
+        title: "",
+        cv: { name: "cv.pdf", size: 4, type: "application/pdf" },
+      });
+      expect(Schema.decodeSync(Json)(Schema.encodeSync(Json)(data))).toEqual(data);
     });
   });
 });

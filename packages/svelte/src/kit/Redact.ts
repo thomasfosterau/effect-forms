@@ -10,7 +10,7 @@ import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Str from "effect/String";
-import { Path, type State } from "@thomasfosterau/effect-forms";
+import { FileField, Path, type State } from "@thomasfosterau/effect-forms";
 
 /** Words in a field name that mark its value as a secret. */
 const SENSITIVE_WORDS: ReadonlyArray<string> = [
@@ -44,9 +44,11 @@ const isPlainRecord = (value: Path.FormValue): value is FormRecord => {
   return proto === Object.prototype || proto === null;
 };
 
-/** `value` with every secret blanked; `None` for a file, which is dropped. */
+/** `value` with every secret blanked and every file described; `None` for a file that is a secret. */
 const redactValue = (value: Path.FormValue, sensitive: boolean): Option.Option<Path.FormValue> => {
-  if (Path.isBlob(value)) return Option.none();
+  if (Path.isBlob(value)) {
+    return sensitive ? Option.none() : Option.some({ ...FileField.describe(value) });
+  }
   if (isList(value)) {
     return Option.some(Arr.getSomes(Arr.map(value, (item) => redactValue(item, sensitive))));
   }
@@ -63,8 +65,9 @@ const redactValue = (value: Path.FormValue, sensitive: boolean): Option.Option<P
  * every string under a field whose name marks a secret (a word such as
  * `password`, `passphrase`, `passcode`, `secret`, `pin`, `otp`, `cvc` or
  * `cvv`, in camelCase, snake_case or kebab-case: `newPassword`,
- * `client_secret`), and drop every posted `File`, so neither rides a response
- * body back to the browser. Class instances (a `Date`, a decoded value) are
+ * `client_secret`), and replace every posted `File` with its name, size and
+ * type (or drop it, under such a field), so neither rides a response body back
+ * to the browser. Class instances (a `Date`, a decoded value) are
  * kept whole. Compose with it when passing your own `redact`:
  * `(state) => blankApiKey(redactSensitive(state))`.
  */
@@ -73,7 +76,20 @@ export const redactSensitive = <A, Message = unknown>(
 ): State.FormState<A, Message> => ({
   ...state,
   // SAFETY: form data is a `FormValue` tree (posted values, or a decoded form
-  // value), and the walk keeps its shape: it only blanks strings and drops
+  // value), and the walk keeps its shape: it only blanks strings and describes
   // `File`s, which can't be serialised back to the browser anyway.
   data: Option.getOrElse(redactValue(state.data as Path.FormValue, false), () => state.data) as A,
+});
+
+/**
+ * `state` with every file in its data replaced by its name, size and type,
+ * typed as it was: what a form action answers has to serialise, and the store
+ * that receives it keeps the files it already holds.
+ */
+export const describedFiles = <A, Message = unknown>(
+  state: State.FormState<A, Message>,
+): State.FormState<A, Message> => ({
+  ...state,
+  // SAFETY: as above, the walk keeps the data's shape around the files.
+  data: FileField.describeFiles(state.data) as A,
 });

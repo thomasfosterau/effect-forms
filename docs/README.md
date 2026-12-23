@@ -10,6 +10,7 @@ Guides for the two packages in this repository. The per-export API reference is 
 | [Building a form](forms/builder.md)         | `FormBuilder`: compose a form field by field, with sync and async whole-form rules.  |
 | [Errors](forms/errors.md)                   | The nested error tree and per-source (client / server) tracking.                     |
 | [Constraints](forms/constraints.md)         | Native input attributes derived from the schema's checks.                            |
+| [Files](forms/files.md) | File fields: allowed types, sizes and counts, and files in the form state. |
 | [Modules](forms/modules.md)                 | Every namespace the root entry exports, with its purpose.                            |
 
 ## `@thomasfosterau/effect-forms-svelte`

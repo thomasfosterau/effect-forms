@@ -62,6 +62,10 @@
       "types": "./dist/Field.d.ts",
       "import": "./dist/Field.js"
     },
+    "./FileField": {
+      "types": "./dist/FileField.d.ts",
+      "import": "./dist/FileField.js"
+    },
     "./Focus": {
       "types": "./dist/Focus.d.ts",
       "import": "./dist/Focus.js"
