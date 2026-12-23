@@ -10,6 +10,7 @@ import {
   formDataToObject,
   parseFieldPath,
   readInputs,
+  readUnticked,
   toEntries,
 } from "../src/FormData.ts";
 
@@ -350,5 +351,37 @@ describe("readInputs", () => {
     const file = new File(["x"], "x.txt");
     const data = { age: date, extra: null, code: file };
     expect(readInputs(data, Person)).toEqual(data);
+  });
+});
+
+describe("readUnticked", () => {
+  const Row = Schema.Struct({ name: Schema.String, isDone: Schema.Boolean });
+  const Form = Schema.Struct({
+    terms: Schema.Literal(true),
+    news: Schema.optionalKey(Schema.Boolean),
+    note: Schema.NullOr(Schema.Boolean),
+    rows: Schema.Array(Row),
+    flags: Schema.Array(Schema.Boolean),
+  });
+
+  it("fills in required booleans at any depth, and nothing else", () => {
+    expect(
+      readUnticked(
+        { rows: [{ name: "a" }, { name: "b", isDone: true }], flags: sparse(3, [[2, true]]) },
+        Form,
+      ),
+    ).toStrictEqual({
+      terms: false,
+      rows: [
+        { name: "a", isDone: false },
+        { name: "b", isDone: true },
+      ],
+      flags: [false, false, true],
+    });
+  });
+
+  it("doesn't guess which object of a union was posted", () => {
+    const Either = Schema.Union([Row, Schema.Struct({ name: Schema.String })]);
+    expect(readUnticked({ name: "a" }, Either)).toStrictEqual({ name: "a" });
   });
 });

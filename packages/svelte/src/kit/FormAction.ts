@@ -20,6 +20,7 @@
  */
 
 import { fail, redirect, type RequestEvent } from "@sveltejs/kit";
+import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -27,18 +28,16 @@ import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { type Form, type Issues, Result, State, type Validate } from "@thomasfosterau/effect-forms";
+import { type Form, Result, State, type Validate } from "@thomasfosterau/effect-forms";
 import {
   type Classify,
   type CommandFailure,
   CommandRejected,
   DEFAULT_MESSAGE,
-  detailOf,
-  type ErrorObject,
   jsonapiFailure,
 } from "./CommandFailure.ts";
-import { pathFromPointer } from "./Pointer.ts";
 import { describedFiles, redactSensitive } from "./Redact.ts";
+import { issuesOf, rethrow, toEffect } from "./RunCommand.ts";
 
 type FormState<A, Message = unknown> = State.FormState<A, Message>;
 type FormActionResult<A, Message = unknown> = Result.FormActionResult<A, Message>;
@@ -65,35 +64,6 @@ export type Command<I, O, E = never> = (
   signal: AbortSignal,
 ) => Promise<O> | Effect.Effect<O, E>;
 
-const toEffect = <I, O, E>(
-  input: I,
-  signal: AbortSignal,
-  run: Command<I, O, E>,
-): Effect.Effect<O, E | CommandRejected> =>
-  Effect.flatten(
-    Effect.try({
-      try: (): Effect.Effect<O, E | CommandRejected> => {
-        const out = run(input, signal);
-        return Effect.isEffect(out)
-          ? out
-          : Effect.tryPromise({
-              try: () => out,
-              catch: (cause) => new CommandRejected({ cause }),
-            });
-      },
-      catch: (cause) => new CommandRejected({ cause }),
-    }),
-  );
-
-/**
- * A Promise boundary's rejection: throw the squashed cause, unwrapping a
- * {@link CommandRejected} so the caller sees what the command rejected with.
- */
-const rethrow = <E>(cause: Cause.Cause<E>): never => {
-  const squashed = Cause.squash(cause);
-  throw squashed instanceof CommandRejected ? squashed.cause : squashed;
-};
-
 // ── Idempotent client-id create retry ──────────────────────────────────
 
 /** A command input carrying the caller's own non-empty client-generated `id`. */
@@ -109,7 +79,7 @@ const retryOwnConflict = <I, O, E, F>(
   signal: AbortSignal,
   classify: Classify<E | CommandRejected>,
 ): Effect.Effect<O, E | CommandRejected> =>
-  toEffect(input, signal, create).pipe(
+  toEffect(() => create(input, signal)).pipe(
     Effect.catch((error) =>
       Option.match(
         Option.filter(classify(error), (failure) => failure.status === 409).pipe(
@@ -118,7 +88,8 @@ const retryOwnConflict = <I, O, E, F>(
         {
           onNone: () => Effect.fail(error),
           // The re-fetch failing rethrows the ORIGINAL conflict, not its own error.
-          onSome: (id) => toEffect(id, signal, fetchExisting).pipe(Effect.mapError(() => error)),
+          onSome: (id) =>
+            toEffect(() => fetchExisting(id, signal)).pipe(Effect.mapError(() => error)),
         },
       ),
     ),
@@ -214,30 +185,14 @@ export interface FormActionOptions<A, O, E = never, F = never> {
 }
 
 /**
- * The field path an error object's pointer routes to — the whole attribute
- * path, so a nested attribute's error lands on its own field — or `[]` (the
- * root).
- */
-const fieldPath = (error: ErrorObject): Issues.FormPath =>
-  Option.getOrElse(
-    pathFromPointer(
-      error.source !== undefined && "pointer" in error.source ? error.source.pointer : undefined,
-    ),
-    (): Issues.FormPath => [],
-  );
-
-/**
  * Route a recognised command failure onto the form state. A root issue lands
  * at the empty path, which the nested error tree exposes as `_errors` — the
  * form-level message surface (the store's `formErrors`).
  */
 const routeFailure = <A>(state: FormState<A>, failure: CommandFailure): FormState<A> =>
-  P.isTagged(failure, "Routed")
-    ? failure.errors.reduce(
-        (acc, error) => State.withError(acc, fieldPath(error), detailOf(error)),
-        state,
-      )
-    : State.withError(state, [], failure.message);
+  Arr.reduce(issuesOf(failure), state, (acc, { path, message }) =>
+    State.withError(acc, path, message),
+  );
 
 /**
  * The outcome of a command failure the classifier did not recognise, per
@@ -323,7 +278,7 @@ export async function runFormAction<
       const command =
         idempotent?.clientId === true
           ? retryOwnConflict(run, idempotent.fetchExisting, state.data, request.signal, classify)
-          : toEffect(state.data, request.signal, run);
+          : toEffect(() => run(state.data, request.signal));
       return Effect.matchCauseEffect(command, {
         onSuccess: (output) =>
           Effect.sync(() => Result.redirect(locationFor(output, state.data), 303)),

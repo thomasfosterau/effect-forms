@@ -21,4 +21,4 @@ Guides for the two packages in this repository. The per-export API reference is 
 | [Field handles](svelte/field-handles.md) | `form.field(path)`: a typed, reactive handle bundling one input's wiring.          |
 | [Validation](svelte/validation.md)       | Validation modes, per-field validators, client / server error sources.             |
 | [Modules](svelte/modules.md)             | The modules behind the store (`EntityForm`, `Tainted`, `EnhanceCore`, ...).        |
-| [/kit](svelte/kit.md)                    | The SvelteKit entry: `formAction`, failure routing, `enhanceForm`, readers.        |
+| [/kit](svelte/kit.md)                    | The SvelteKit entry: `formAction`, remote forms, failure routing, `enhanceForm`, readers. |

@@ -501,6 +501,60 @@ export function readInputs(data: Path.FormValue, schema: Schema.Top): Path.FormV
   return readInput(data, Option.some(SchemaAST.toEncoded(schema.ast)));
 }
 
+/** Whether the schema reads a boolean here, and nothing else a checkbox could leave. */
+const readsOnlyFlag = (ast: SchemaAST.AST): boolean =>
+  Arr.every(
+    leavesOf(ast),
+    (leaf) => SchemaAST.isBoolean(leaf) || (SchemaAST.isLiteral(leaf) && P.isBoolean(leaf.literal)),
+  );
+
+const fillUnticked = (
+  value: Path.FormValue,
+  encoded: Option.Option<SchemaAST.AST>,
+): Path.FormValue => {
+  if (Option.isNone(encoded)) return value;
+  if (value === undefined) return readsOnlyFlag(encoded.value) ? false : value;
+  if (isFormList(value)) {
+    // `Array.from` reads the gap an unticked item leaves as `undefined`.
+    return Arr.map(Array.from(value), (item, i) =>
+      fillUnticked(item, encodedChild(encoded, String(i))),
+    );
+  }
+  if (!P.isObject(value) || value instanceof Date || isBlob(value)) return value;
+  const posted = R.map(value, (child: Path.FormValue, key) =>
+    fillUnticked(child, encodedChild(encoded, key)),
+  );
+  // Which of several objects a post is can't be told by what it lacks.
+  const containers = containersOf(encoded.value);
+  const flags = containers.flatMap((ast) =>
+    containers.length === 1 && SchemaAST.isObjects(ast)
+      ? Arr.filter(
+          ast.propertySignatures,
+          ({ name, type }) =>
+            !P.hasProperty(value, name) && type.context?.isOptional !== true && readsOnlyFlag(type),
+        )
+      : [],
+  );
+  return { ...R.fromEntries(Arr.map(flags, ({ name }) => [String(name), false])), ...posted };
+};
+
+/**
+ * `data`, as posted, with `false` for each boolean `schema` requires that it
+ * lacks: an unticked checkbox posts nothing. An optional one stays absent.
+ *
+ * @example
+ * ```ts
+ * import * as Schema from "effect/Schema"
+ * import { FormData } from "@thomasfosterau/effect-forms"
+ *
+ * const Post = Schema.Struct({ title: Schema.String, isDraft: Schema.Boolean })
+ * console.log(FormData.readUnticked({ title: "Engines" }, Post)) // { isDraft: false, title: "Engines" }
+ * ```
+ */
+export function readUnticked(data: Path.FormValue, schema: Schema.Top): Path.FormValue {
+  return fillUnticked(data, Option.some(SchemaAST.toEncoded(schema.ast)));
+}
+
 /** Whether a value is a `Blob` (a `File` is one), including runtimes without a global `Blob`. */
 const isBlob = (value: Path.FormValue): value is Blob =>
   !P.isUndefined(globalThis.Blob) && value instanceof Blob;

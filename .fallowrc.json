@@ -5,7 +5,9 @@
     "packages/forms/src/*.ts",
     "packages/svelte/src/index.ts",
     "packages/svelte/src/kit/index.ts",
+    "packages/svelte/src/kit/RemoteForm.ts",
     "packages/*/tests/**/*.test.ts",
+    "packages/svelte/tests/kit/*.stub.ts",
     "**/vite.config.ts",
     "packages/svelte/svelte.config.js"
   ],

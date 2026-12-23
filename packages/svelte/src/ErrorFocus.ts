@@ -61,13 +61,19 @@ const documentOrder: Order.Order<Node> = Order.make((a, b) => {
   return a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
 });
 
-/** The input of the first field, in document order, that `entries` report on: centred, so its label shows. */
+/**
+ * The input of the first field, in document order, that `entries` report on:
+ * centred, so its label shows. `inputName` is what a field's inputs are named.
+ */
 export const firstInvalid = (
   form: HTMLFormElement,
   entries: ReadonlyArray<Summary.Entry>,
+  inputName: (entry: Summary.Entry) => string,
 ): Option.Option<Destination> => {
-  const inputs = Arr.map(entries, ({ fieldId, name }) =>
-    Option.flatMap(byId(form, fieldId), focusableIn).pipe(Option.orElse(() => byName(form, name))),
+  const inputs = Arr.map(entries, (entry) =>
+    Option.flatMap(byId(form, entry.fieldId), focusableIn).pipe(
+      Option.orElse(() => byName(form, inputName(entry))),
+    ),
   );
   return Option.map(
     Arr.head(Arr.sort(Arr.getSomes(inputs), documentOrder)),

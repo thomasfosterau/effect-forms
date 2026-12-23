@@ -114,6 +114,11 @@
       "types": "./dist/kit/Redact.d.ts",
       "svelte": "./dist/kit/Redact.js",
       "import": "./dist/kit/Redact.js"
+    },
+    "./kit/RemoteForm": {
+      "types": "./dist/kit/RemoteForm.d.ts",
+      "svelte": "./dist/kit/RemoteForm.js",
+      "import": "./dist/kit/RemoteForm.js"
     }
   },
   "publishConfig": {
