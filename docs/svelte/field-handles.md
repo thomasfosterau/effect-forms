@@ -10,7 +10,7 @@ A focus also carries its path, so the input's `name` attribute (`author.name`, `
 
 ## `form.field(focus)`
 
-`form.field(focus)` (modelled on TanStack Form's `FieldApi`) returns a typed, reactive [`FieldHandle`](https://github.com/thomasfosterau/effect-forms/blob/trunk/packages/svelte/src/FormStore.svelte.ts). It bundles everything one input needs, so you don't wire `bind:value` / `name` / `handleBlur` / `visibleErrorsAt` / `constraints` against the store separately:
+`form.field(focus)` (modelled on TanStack Form's `FieldApi`) returns a typed, reactive [`FieldHandle`](https://github.com/thomasfosterau/effect-forms/blob/trunk/packages/svelte/src/FormStore.svelte.ts). It bundles everything one input needs, so you don't wire each part against the store separately:
 
 ```svelte
 <script lang="ts">
@@ -18,22 +18,36 @@ A focus also carries its path, so the input's `name` attribute (`author.name`, `
   const tags = form.root.key("tags");
 </script>
 
-<input
-  name={name.name}
-  bind:value={name.value}
-  onblur={name.handleBlur}
-  {...name.constraints}
-/>
-{#each name.visibleErrors as message}<small>{message}</small>{/each}
+<input {...name.attrs("text")} bind:value={name.value} />
+<ul id={name.errorsId}>{#each name.visibleErrors as message}<li>{message}</li>{/each}</ul>
 
 {#each form.data.tags as _, i (i)}
   {@const tag = form.field(tags.at(i).orElse(""))}
-  <input name={tag.name} bind:value={tag.value} onblur={tag.handleBlur} />
-  {#each tag.visibleErrors as message}<small>{message}</small>{/each}
+  <input {...tag.attrs("text")} bind:value={tag.value} />
+  <ul id={tag.errorsId}>{#each tag.visibleErrors as message}<li>{message}</li>{/each}</ul>
 {/each}
 ```
 
 `field.value` has the field's own type, read and written through the focus's optic, so no cast is involved. `field` takes a focus that always finds its value (a lens). For an array item, add a fallback with `.orElse(…)` as above.
+
+## `field.attrs(type)`
+
+`attrs` returns the attributes to spread onto the field's input:
+
+| Attribute          | Value                                                                                     |
+| ------------------ | ----------------------------------------------------------------------------------------- |
+| `id`               | The form's `id` and the field's path: `signup-author.name`. Also `field.id`.              |
+| `name`, `type`     | `field.name`, and the type you pass. Leave it out for a `<select>` or `<textarea>`.       |
+| `aria-invalid`     | `"true"` while the field has `visibleErrors`, so an untouched field isn't called invalid. |
+| `aria-describedby` | `field.errorsId`: put it on the element that lists the messages.                          |
+| `required`, …      | The native [constraints](../forms/constraints.md).                                        |
+| `onblur`           | `field.handleBlur`                                                                        |
+
+The ids depend only on the form's `id` and the path, so the server's HTML and the browser agree on them. Give each form on a page its own `id`.
+
+- **An attribute of your own** goes after the spread, where it wins. To add a hint, name both elements: `aria-describedby="name-hint {name.errorsId}"`.
+- **A checkbox** needs a literal `type="checkbox"` as well, for Svelte's `bind:checked`. It gets no constraints, because `required` on a checkbox means "must be ticked".
+- **A radio group**'s options share one field, so give each its own `id` after the spread, and put `field.id` on the `<fieldset>`.
 
 `field.meta` exposes TanStack-style field state:
 
@@ -41,6 +55,7 @@ A focus also carries its path, so the input's `name` attribute (`author.name`, `
 - `isTouched`: `isBlurred || isDirty`.
 - `isDirty`: changed away from the default at some point. It is **persistent**: unlike `taintedAt`, it does not clear when the value reverts to the default. Only `reset()` clears it.
 - `isDefaultValue`: the current value equals the default. Flips back on revert.
+- `status`: `"NotValidated"` until something judges the current value, `"Validating"` while its async validators run, then `"Valid"` or `"Invalid"`. It goes by the field's own messages whether or not they show yet, and an edit that nothing revalidates returns it to `"NotValidated"`.
 
 `isDirty` only tracks writes made through `field.value = …`, `form.set(focus, value)` or the array mutators. A form that binds `bind:value={form.data.x}` directly, bypassing them, never marks that field dirty.
 
@@ -59,5 +74,45 @@ A focus also carries its path, so the input's `name` attribute (`author.name`, `
 | Gated by the validation mode                     | `form.visibleErrorsAt(focus)` / `field.visibleErrors`   |
 
 `form.errors` (and `clientErrors` / `serverErrors`) is the plain `Errors.FormErrors` JSON tree, for code that walks it. A path that arrives at runtime (a server pointer, say) is read with the core's `Errors.getError(form.errors, path)`.
+
+## Error summary and focus
+
+`form.errorSummary` lists every visible field message as `{ fieldId, name, label, message }`, in the schema's field order. Spread `form.summaryProps` onto the element that shows it:
+
+```svelte
+{#if form.errorSummary.length > 0}
+  <div {...form.summaryProps}>
+    <h2>There is a problem</h2>
+    {#each form.errorSummary as { fieldId, label, message }}
+      <a href="#{fieldId}">{label}: {message}</a>
+    {/each}
+  </div>
+{/if}
+```
+
+A field's label is its entry in the `labels` option, else the `title` annotation on its schema (`Schema.String.annotate({ title: "Author name" })`, or `Schema.annotateKey`), else its name. Messages on the form as a whole belong to no field: read them from `form.formErrors`.
+
+When a submission fails, the store moves the user to what went wrong:
+
+```ts
+const form = createForm(data.form, {
+  schema: Signup,
+  focusOnError: "first-invalid", // the default; or "summary", or false
+  scrollToError: "auto", // the default; or "smooth", or false
+  labels: { "author.name": "Author name" },
+  // Optional: check in the browser first, and don't send an invalid form.
+  onSubmit: ({ cancel }) => {
+    if (!form.validate()) cancel();
+  },
+});
+```
+
+- `"first-invalid"` focuses the first invalid field in the document, found by `field.id` or else by `name`.
+- `"summary"` focuses the element with `form.summaryProps`, which then also has `role="alert"`.
+- `false` leaves focus and scroll alone, unless you also set `scrollToError`.
+
+This runs after the server answers with errors, and after `onSubmit` cancels a form that `validate()` found invalid. Such a form counts as posted (`isPosted`), so its errors show. It never runs for an auto-submit, which would take focus from the field being typed in. If you report errors with `setServerState`, call `form.focusErrors(formElement)` afterwards; `/kit`'s `enhanceForm` does.
+
+A sticky header can cover the summary: set `scroll-margin-top` on it.
 
 See [The store](store.md) for the rest of the store API and [Validation](validation.md) for modes and per-field validators.

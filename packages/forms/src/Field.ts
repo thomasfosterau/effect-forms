@@ -137,14 +137,25 @@ function arrayElementAst(ast: SchemaAST.Arrays): Option.Option<SchemaAST.AST> {
 /** Descend one array-index path segment from an (already-unwrapped) array AST. */
 function stepIntoArray(ast: SchemaAST.AST): Option.Option<SchemaAST.AST> {
   if (!SchemaAST.isArrays(ast)) return Option.none();
-  return Option.map(arrayElementAst(ast), unwrapToStructured);
+  return arrayElementAst(ast);
 }
 
 /** Descend one struct-property path segment from an (already-unwrapped) struct AST. */
 function stepIntoStruct(ast: SchemaAST.AST, key: string): Option.Option<SchemaAST.AST> {
   if (!SchemaAST.isObjects(ast)) return Option.none();
   return Arr.findFirst(ast.propertySignatures, (p) => String(p.name) === key).pipe(
-    Option.map((ps) => unwrapToStructured(ps.type)),
+    Option.map((ps) => ps.type),
+  );
+}
+
+/** The type declared at `path`, still in any `optional` / `NullOr` wrapper it has there. */
+function declaredAt(schema: Schema.Top, path: FormPath): Option.Option<SchemaAST.AST> {
+  // Once a step finds no matching AST the accumulator is `None`, and stays so
+  // for every later segment.
+  return Arr.reduce(path, Option.some(schema.ast), (current, segment) =>
+    Option.flatMap(Option.map(current, unwrapToStructured), (ast) =>
+      P.isNumber(segment) ? stepIntoArray(ast) : stepIntoStruct(ast, segment),
+    ),
   );
 }
 
@@ -156,13 +167,34 @@ function stepIntoStruct(ast: SchemaAST.AST, key: string): Option.Option<SchemaAS
  * schemas built directly with `Form.make` (no builder involved).
  */
 export function schemaAt(schema: Schema.Top, path: FormPath): Option.Option<SchemaAST.AST> {
-  // Once a step finds no matching AST the accumulator is `None`, and stays so
-  // for every later segment.
-  return Arr.reduce(path, Option.some(unwrapToStructured(schema.ast)), (current, segment) =>
-    Option.flatMap(current, (ast) =>
-      P.isNumber(segment) ? stepIntoArray(ast) : stepIntoStruct(ast, segment),
-    ),
+  return Option.map(declaredAt(schema, path), unwrapToStructured);
+}
+
+/** The one member of an `optional` / `NullOr` union that isn't `undefined` or `null`. */
+function wrappedMember(ast: SchemaAST.AST): Option.Option<SchemaAST.AST> {
+  if (!SchemaAST.isUnion(ast)) return Option.none();
+  const members = Arr.filter(
+    ast.types,
+    (member) => !SchemaAST.isUndefined(member) && !SchemaAST.isNull(member),
   );
+  return members.length === 1 ? Arr.head(members) : Option.none();
+}
+
+/** The `title` on `ast`, or on the type an `optional` / `NullOr` wraps. */
+function titleOf(ast: SchemaAST.AST): Option.Option<string> {
+  return Option.orElse(Option.fromUndefinedOr(SchemaAST.resolveTitle(ast)), () =>
+    Option.flatMap(wrappedMember(ast), titleOf),
+  );
+}
+
+/**
+ * The `title` annotation of the field at `path`: the one on its key
+ * (`Schema.annotateKey`), else the one on its type.
+ */
+export function titleAt(schema: Schema.Top, path: FormPath): Option.Option<string> {
+  return Option.flatMap(declaredAt(schema, path), (ast) =>
+    Option.orElse(Option.fromUndefinedOr(ast.context?.annotations?.title), () => titleOf(ast)),
+  ).pipe(Option.filter(P.isString));
 }
 
 /**

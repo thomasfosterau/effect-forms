@@ -6,7 +6,7 @@ Svelte 5 runes bindings for the core. Read the root [AGENTS.md](../../AGENTS.md)
 
 - **Root entry (`src/index.ts`)** imports `svelte` and `@thomasfosterau/effect-forms` only (its published types also name `@thomasfosterau/effect-ext`'s `TriState` through `Command.AdaptOverrides`, hence the required peer) — never `@sveltejs/kit` or `$app/*`, so it works in any Svelte 5 app. fallow's `svelte` zone may import `forms`, never `kit`.
 - **`/kit` entry (`src/kit/index.ts`)** is the only place `@sveltejs/kit` and the `$app/forms` virtual appear (both optional peers; `@thomasfosterau/effect-jsonapi` is a type-only optional peer). `$app/*` is never bundled (`deps.neverBundle`) and resolves to `tests/kit/app-forms.stub.ts` in tests.
-- **Modules** are namespaces of their entry, each with its own subpath in `exports`; a new one joins the barrel, `exports` and the docs table. Only `createForm` and `formAction` are also exported flat. `DetachedData.svelte.ts` is internal.
+- **Modules** are namespaces of their entry, each with its own subpath in `exports`; a new one joins the barrel, `exports` and the docs table. Only `createForm` and `formAction` are also exported flat. `DetachedData.svelte.ts` and `ErrorFocus.ts` are internal.
 - The core is consumed through its `exports` (`dist/`), as a consumer would; every task here has a `build` edge on it.
 
 ## Invariants

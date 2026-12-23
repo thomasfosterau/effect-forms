@@ -102,6 +102,10 @@
       "types": "./dist/Submission.d.ts",
       "import": "./dist/Submission.js"
     },
+    "./Summary": {
+      "types": "./dist/Summary.d.ts",
+      "import": "./dist/Summary.js"
+    },
     "./Tainted": {
       "types": "./dist/Tainted.d.ts",
       "import": "./dist/Tainted.js"
