@@ -50,6 +50,10 @@
       "types": "./dist/Constraints.d.ts",
       "import": "./dist/Constraints.js"
     },
+    "./Controller": {
+      "types": "./dist/Controller.d.ts",
+      "import": "./dist/Controller.js"
+    },
     "./Errors": {
       "types": "./dist/Errors.d.ts",
       "import": "./dist/Errors.js"
@@ -93,6 +97,14 @@
     "./State": {
       "types": "./dist/State.d.ts",
       "import": "./dist/State.js"
+    },
+    "./Submission": {
+      "types": "./dist/Submission.d.ts",
+      "import": "./dist/Submission.js"
+    },
+    "./Tainted": {
+      "types": "./dist/Tainted.d.ts",
+      "import": "./dist/Tainted.js"
     },
     "./Validate": {
       "types": "./dist/Validate.d.ts",

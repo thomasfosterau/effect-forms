@@ -15,6 +15,7 @@
 export * as Coerce from "./Coerce.ts";
 export * as Command from "./Command.ts";
 export * as Constraints from "./Constraints.ts";
+export * as Controller from "./Controller.ts";
 export * as Errors from "./Errors.ts";
 export * as Field from "./Field.ts";
 export * as Focus from "./Focus.ts";
@@ -26,4 +27,6 @@ export * as Mode from "./Mode.ts";
 export * as Path from "./Path.ts";
 export * as Result from "./Result.ts";
 export * as State from "./State.ts";
+export * as Submission from "./Submission.ts";
+export * as Tainted from "./Tainted.ts";
 export * as Validate from "./Validate.ts";

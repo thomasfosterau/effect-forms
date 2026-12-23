@@ -134,7 +134,7 @@ export default defineConfig({
           "packages/forms/src/Constraints.ts",
           "packages/forms/src/Path.ts",
           "packages/forms/src/Command.ts",
-          "packages/svelte/src/Tainted.ts",
+          "packages/forms/src/Tainted.ts",
         ],
         rules: {
           "effect/prefer-option-over-null": "off",

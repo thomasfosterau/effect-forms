@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 import {
   computeTainted,
@@ -6,6 +7,9 @@ import {
   isTaintedAt,
   taintedLeafPaths,
 } from "../src/Tainted.ts";
+
+const day = (iso: string) => ({ on: DateTime.toDateUtc(DateTime.makeUnsafe(iso)) });
+const file = (name: string) => ({ upload: new File(["x"], name, { lastModified: 1 }) });
 
 describe("deepEqual", () => {
   it("compares scalars, arrays, objects", () => {
@@ -19,6 +23,14 @@ describe("deepEqual", () => {
 });
 
 describe("computeTainted", () => {
+  it("compares a Date by its time and a File by what identifies it, not as empty objects", () => {
+    expect(computeTainted(day("2026-01-01"), day("2026-01-02"))).toEqual({ on: true });
+    expect(computeTainted(day("2026-01-01"), day("2026-01-01"))).toEqual({});
+
+    expect(computeTainted(file("a.txt"), file("b.txt"))).toEqual({ upload: true });
+    expect(computeTainted(file("a.txt"), file("a.txt"))).toEqual({});
+  });
+
   it("flags changed scalar leaves", () => {
     expect(computeTainted({ a: 1, b: 2 }, { a: 1, b: 3 })).toEqual({ b: true });
   });

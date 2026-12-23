@@ -1,29 +1,24 @@
 /**
  * Pure plumbing for the `enhance` action: serialise the store's data back into
- * a form body, interpret a server response into a {@link FormActionResult}, and
- * compute the store update a result implies. Kept framework-free and side-
- * effect-free so it is unit-testable in isolation; the rune store
- * (`FormStore.svelte.ts`) wires these to the DOM.
+ * a form body and interpret a server response into a {@link FormActionResult}.
+ * The update a result implies is the core's {@link module:effect-forms/Submission},
+ * re-exported here.
  *
  * @module effect-forms-svelte/EnhanceCore
  */
 
 import {
-  Errors,
   FormData as FormBody,
   type Path,
   Result,
   State,
+  Submission,
 } from "@thomasfosterau/effect-forms";
 import * as Arr from "effect/Array";
-import * as Match from "effect/Match";
-import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
-import type * as Types from "effect/Types";
 
 // Terse local aliases onto the namespaced core exports.
 type FormActionResult<A, Message = unknown> = Result.FormActionResult<A, Message>;
-type FormErrors = Errors.FormErrors;
 type FormState<A, Message = unknown> = State.FormState<A, Message>;
 const { failure, success } = Result;
 
@@ -95,84 +90,9 @@ export function parseActionResult<A, Message>(
 }
 
 /** The mutation a {@link FormActionResult} implies for the store. */
-export interface FormUpdate<A, Message> {
-  readonly data?: A;
-  readonly errors?: FormErrors;
-  readonly message?: Message;
-  readonly redirect?: string;
-  readonly error?: string;
-  readonly isValid?: boolean;
-}
-
-/** The update a submitted {@link FormState} implies: its data, errors and (when set) message. */
-const stateUpdate = <A, Message>(
-  state: FormState<A, Message>,
-  isValid: boolean,
-): FormUpdate<A, Message> => {
-  const update: Types.Mutable<FormUpdate<A, Message>> = {
-    data: state.data,
-    errors: state.errors,
-    isValid,
-  };
-  if (state.message !== undefined) update.message = state.message;
-  return update;
-};
-
-/**
- * Compute the store update implied by a {@link FormActionResult}. Pure: the
- * caller applies the returned fields to its reactive state and acts on
- * `redirect` / `error`.
- */
-export function resultToUpdate<A, Message>(
-  result: FormActionResult<A, Message>,
-): FormUpdate<A, Message> {
-  return Match.valueTags(result, {
-    Success: ({ state }) => stateUpdate(state, true),
-    Failure: ({ state }) => stateUpdate(state, false),
-    Redirect: ({ location }): FormUpdate<A, Message> => ({ redirect: location }),
-    Error: ({ message }): FormUpdate<A, Message> => ({ error: message, isValid: false }),
-  });
-}
+export type FormUpdate<A, Message> = Submission.FormUpdate<A, Message>;
 
 /** How a successful/failed submit's data should land on `data` and the tainted baseline. */
-export interface DataApplication<A> {
-  /** The next value for `data`, or `None` to leave it untouched (an auto-submit keeps local edits). */
-  readonly data: Option.Option<A>;
-  /** The next tainted baseline (`#initial`), or `None` when this isn't a successful submit. */
-  readonly rebaseTo: Option.Option<A>;
-}
+export type DataApplication<A> = Submission.DataApplication<A>;
 
-/**
- * Decide how a submit result's data applies to the store, given a defined
- * `update.data` (redirects/errors never reach this — see {@link resultToUpdate}).
- * Pure so the save-then-navigate baseline rebase is unit-testable without
- * compiling the rune store: on a successful submit the tainted baseline
- * rebases to whatever was actually persisted, so `isTainted` goes back to
- * `false` for values that were just saved, not just the original seed. An
- * auto-submitting (live-save) form keeps its local `data` as the source of
- * truth while a request is in flight — adopting the server's echo would
- * discard keystrokes made during the round-trip — but on success rebases to
- * `submittedData` (the snapshot actually sent), not the live value, since the
- * user may have typed further edits that haven't been submitted yet.
- */
-export function computeDataApplication<A>(params: {
-  readonly isSuccess: boolean;
-  readonly appliedData: A;
-  readonly initial: A;
-  readonly submittedData: A;
-  readonly resetForm: boolean;
-  readonly autoSubmit: boolean;
-}): DataApplication<A> {
-  const { isSuccess, appliedData, initial, submittedData, resetForm, autoSubmit } = params;
-  if (resetForm && isSuccess) return { data: Option.some(initial), rebaseTo: Option.some(initial) };
-  if (autoSubmit) {
-    return {
-      data: Option.none(),
-      rebaseTo: isSuccess ? Option.some(submittedData) : Option.none(),
-    };
-  }
-  return {
-    data: Option.some(appliedData),
-    rebaseTo: isSuccess ? Option.some(appliedData) : Option.none(),
-  };
-}
+export const { computeDataApplication, resultToUpdate } = Submission;
