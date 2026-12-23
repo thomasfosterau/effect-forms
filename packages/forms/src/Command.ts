@@ -14,6 +14,7 @@ import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 import * as SchemaParser from "effect/SchemaParser";
@@ -72,10 +73,19 @@ export interface CommandPlan {
  * coercion. An override reads the raw multipart value and returns the field's
  * `TriState` of a {@link CommandPayloadValue}, which the adapter encodes
  * exactly as it encodes a default coercion (`Assign` → the value, `Clear` →
- * `null`, `CarryForward` → the key is omitted).
+ * `null`, `CarryForward` → the key is omitted). One that parses its value may
+ * return a `Result` of that `TriState` instead, as {@link jsonRowsFromField}
+ * does; its failure fails the adapter.
  */
 export type AdaptOverrides = Readonly<
-  Record<string, (raw: FormInputValue) => TriState.TriState<CommandPayloadValue>>
+  Record<
+    string,
+    (
+      raw: FormInputValue,
+    ) =>
+      | TriState.TriState<CommandPayloadValue>
+      | Result.Result<TriState.TriState<CommandPayloadValue>, InvalidFieldPayload>
+  >
 >;
 
 /**
@@ -127,23 +137,30 @@ export type CommandPayload = typeof CommandPayload.Type;
 
 // ── errors ────────────────────────────────────────────────────────────
 
-/** A command field {@link plan} cannot classify into any {@link FieldKind}. */
+/**
+ * A command field {@link plan} cannot classify into any {@link FieldKind}.
+ * Thrown, not returned: a plan is declared at module load, and a struct it
+ * can't read must fail there.
+ */
 class UnclassifiableFieldError extends Schema.TaggedError<
   UnclassifiableFieldError,
   { readonly brand: unique symbol }
 >()("UnclassifiableFieldError", { message: Schema.String }) {}
 
-/** A malformed `jsonArray` field payload, as {@link jsonRowsFromField} rejects it. */
-class InvalidJsonRowsError extends Schema.TaggedError<
+/** A malformed `jsonArray` field payload, as {@link jsonRowsFromField} fails with. */
+export class InvalidJsonRowsError extends Schema.TaggedError<
   InvalidJsonRowsError,
   { readonly brand: unique symbol }
 >()("InvalidJsonRowsError", { message: Schema.String }) {}
 
-/** A malformed `structured` field payload, as {@link plan}'s default coercion rejects it. */
-class InvalidStructuredJsonError extends Schema.TaggedError<
+/** A malformed `structured` field payload, as the adapters' default coercion fails with. */
+export class InvalidStructuredJsonError extends Schema.TaggedError<
   InvalidStructuredJsonError,
   { readonly brand: unique symbol }
 >()("InvalidStructuredJsonError", { message: Schema.String }) {}
+
+/** Why {@link createAdapter} / {@link updateAdapter} could not read a posted field. */
+export type InvalidFieldPayload = InvalidJsonRowsError | InvalidStructuredJsonError;
 
 // ── probes ────────────────────────────────────────────────────────────
 
@@ -425,53 +442,64 @@ export type JsonRow = typeof JsonRow.Type;
  * existing list untouched); a list, an empty JSON array (`"[]"`) included, is
  * assigned (`Assign`), so `"[]"` empties the list. Never `Clear`s. Rows keep
  * `id` / `creditedName` when present; `orderingPosition` falls back to the
- * row's array index. Throws an `InvalidJsonRowsError` on a malformed payload — mapping
- * that onto a framework response is the caller's concern.
+ * row's array index. A malformed payload is an {@link InvalidJsonRowsError}
+ * failure; mapping that onto a framework response is the caller's concern.
  */
 export const jsonRowsFromField = (
   raw: FormInputValue,
   label: string,
-): TriState.TriState<ReadonlyArray<JsonRow>> => {
-  if (raw === undefined || raw.trim() === "") return TriState.carryForward;
-  const decoded = decodeJson(raw);
-  if (Exit.isFailure(decoded)) {
-    throw new InvalidJsonRowsError({ message: `Invalid ${label} payload — expected JSON array` });
+): Result.Result<TriState.TriState<ReadonlyArray<JsonRow>>, InvalidJsonRowsError> => {
+  if (raw === undefined || raw.trim() === "") return Result.succeed(TriState.carryForward);
+  return decodeJson(raw).pipe(
+    Result.mapError(
+      () => new InvalidJsonRowsError({ message: `Invalid ${label} payload — expected JSON array` }),
+    ),
+    Result.filterOrFail(
+      isJsonArray,
+      () => new InvalidJsonRowsError({ message: `Invalid ${label} payload — expected array` }),
+    ),
+    Result.flatMap((rows) => Result.all(Arr.map(rows, (row, index) => jsonRow(row, index, label)))),
+    Result.map((rows) => TriState.assign(rows)),
+  );
+};
+
+/** Read one posted row: anything but its `agentId` may be missing or of the wrong type. */
+const jsonRow = (
+  row: Schema.Json,
+  index: number,
+  label: string,
+): Result.Result<JsonRow, InvalidJsonRowsError> => {
+  // A parsed JSON value is an object exactly when it is an array or a record.
+  if (!P.isObjectKeyword(row)) {
+    return Result.fail(
+      new InvalidJsonRowsError({ message: `Invalid ${label} entry at index ${index}` }),
+    );
   }
-  const parsed = decoded.value;
-  if (!isJsonArray(parsed)) {
-    throw new InvalidJsonRowsError({ message: `Invalid ${label} payload — expected array` });
-  }
-  const rows = Arr.map(parsed, (row, index): JsonRow => {
-    // A parsed JSON value is an object exactly when it is an array or a record.
-    if (!P.isObjectKeyword(row)) {
-      throw new InvalidJsonRowsError({ message: `Invalid ${label} entry at index ${index}` });
-    }
-    // A JSON array row has no named members.
-    const member = (key: string): Option.Option<Schema.Json> =>
-      isJsonArray(row) ? Option.none() : R.get<string, Schema.Json>(row, key);
-    const stringMember = (key: string): Option.Option<string> =>
-      Option.filter(member(key), P.isString);
-    const agentId = stringMember("agentId");
-    if (Option.isNone(agentId)) {
-      throw new InvalidJsonRowsError({
-        message: `${label} entry at index ${index} missing agentId`,
-      });
-    }
-    return {
+  // A JSON array row has no named members.
+  const member = (key: string): Option.Option<Schema.Json> =>
+    isJsonArray(row) ? Option.none() : R.get<string, Schema.Json>(row, key);
+  const stringMember = (key: string): Option.Option<string> =>
+    Option.filter(member(key), P.isString);
+  return Result.map(
+    Result.fromOption(
+      stringMember("agentId"),
+      () =>
+        new InvalidJsonRowsError({ message: `${label} entry at index ${index} missing agentId` }),
+    ),
+    (agentId) => ({
       id: Option.getOrUndefined(stringMember("id")),
-      agentId: agentId.value,
+      agentId,
       creditedName: Option.getOrUndefined(stringMember("creditedName")),
       orderingPosition: Option.getOrElse(
         Option.filter(member("orderingPosition"), P.isNumber),
         () => index,
       ),
-    };
-  });
-  return TriState.assign(rows);
+    }),
+  );
 };
 
-/** Parse a JSON text (`JSON.parse` semantics) to a success or a failed `Exit`. */
-const decodeJson = SchemaParser.decodeUnknownExit(Schema.fromJsonString(Schema.Json));
+/** Parse a JSON text (`JSON.parse` semantics). */
+const decodeJson = SchemaParser.decodeUnknownResult(Schema.fromJsonString(Schema.Json));
 
 /** Whether a parsed JSON value is an array. */
 const isJsonArray = Schema.is(Schema.Array(Schema.Json));
@@ -542,25 +570,23 @@ const coerceBoolean = (ctx: CoerceContext, raw: FormInputValue): TriState.TriSta
  * clearable path, clears; a present value is decoded as JSON and assigned
  * as-is — shape validation is the command's own decode's job,
  * exactly as {@link jsonRowsFromField} leaves row-shape validation to itself
- * rather than duplicating it here. Throws an `InvalidStructuredJsonError` on
- * malformed JSON, as {@link jsonRowsFromField} throws an `InvalidJsonRowsError`
- * on a malformed row list — mapping that onto a framework response is the
- * caller's concern.
+ * rather than duplicating it here. Malformed JSON is an
+ * {@link InvalidStructuredJsonError} failure.
  */
 const structuredFromField = (
   raw: FormInputValue,
   clearable: boolean,
   label: string,
-): TriState.TriState<Schema.Json> => {
+): Result.Result<TriState.TriState<Schema.Json>, InvalidStructuredJsonError> => {
   const trimmed = raw?.trim();
   if (trimmed === undefined || trimmed === "") {
-    return clearable ? TriState.clear : TriState.carryForward;
+    return Result.succeed(clearable ? TriState.clear : TriState.carryForward);
   }
-  const decoded = decodeJson(trimmed);
-  if (Exit.isFailure(decoded)) {
-    throw new InvalidStructuredJsonError({ message: `Invalid ${label} payload — expected JSON` });
-  }
-  return TriState.assign(decoded.value);
+  return Result.mapBoth(decodeJson(trimmed), {
+    onSuccess: (value) => TriState.assign(value),
+    onFailure: () =>
+      new InvalidStructuredJsonError({ message: `Invalid ${label} payload — expected JSON` }),
+  });
 };
 
 /** Build one field's {@link CoerceContext} for one mode. */
@@ -575,16 +601,18 @@ const coerce = (
   field: FieldPlan,
   mode: "create" | "update",
   raw: FormInputValue,
-): TriState.TriState<CommandPayloadValue> => {
+): Result.Result<TriState.TriState<CommandPayloadValue>, InvalidFieldPayload> => {
   const ctx = coerceContextFor(field, mode);
   return Match.value(field.kind).pipe(
-    Match.withReturnType<TriState.TriState<CommandPayloadValue>>(),
-    Match.when(Match.is("text", "enum"), () => coerceText(ctx, raw)),
-    Match.when("id", () => coerceId(ctx, raw)),
-    Match.when("number", () => coerceNumber(ctx, raw)),
-    Match.when("date", () => coerceDate(ctx, raw)),
+    Match.withReturnType<
+      Result.Result<TriState.TriState<CommandPayloadValue>, InvalidFieldPayload>
+    >(),
+    Match.when(Match.is("text", "enum"), () => Result.succeed(coerceText(ctx, raw))),
+    Match.when("id", () => Result.succeed(coerceId(ctx, raw))),
+    Match.when("number", () => Result.succeed(coerceNumber(ctx, raw))),
+    Match.when("date", () => Result.succeed(coerceDate(ctx, raw))),
     Match.when("jsonArray", () => jsonRowsFromField(raw, field.key)),
-    Match.when("boolean", () => coerceBoolean(ctx, raw)),
+    Match.when("boolean", () => Result.succeed(coerceBoolean(ctx, raw))),
     Match.when("structured", () => structuredFromField(raw, ctx.clearable, field.key)),
     Match.exhaustive,
   );
@@ -605,23 +633,37 @@ const toWireEntries = (
     onAssign: (value) => [[key, value]],
   })(state);
 
+/** Entries of an encoded payload, or why a field of it could not be read. */
+type WireEntries = Result.Result<
+  Array<readonly [string, CommandPayloadValue]>,
+  InvalidFieldPayload
+>;
+
 /**
  * Adapt every field of `commandPlan` present in `mode`, in plan order, to its
  * wire entries ({@link toWireEntries}): through the field's override when it
- * has one, else the default {@link coerce}.
+ * has one, else the default {@link coerce}. The first field that fails, fails
+ * them all.
  */
 const adaptFields = (
   commandPlan: CommandPlan,
   overrides: AdaptOverrides,
   mode: "create" | "update",
   input: FormInputRecord,
-): Array<readonly [string, CommandPayloadValue]> =>
-  Arr.flatMap(commandPlan.fields, (field): Array<readonly [string, CommandPayloadValue]> => {
-    if (mode === "create" ? !field.inCreate : !field.inUpdate) return [];
+): WireEntries => {
+  const present = Arr.filter(commandPlan.fields, (field) =>
+    mode === "create" ? field.inCreate : field.inUpdate,
+  );
+  const entries = Arr.map(present, (field): WireEntries => {
     const override = overrides[field.key];
     const raw = input[field.key];
-    return toWireEntries(field.key, override ? override(raw) : coerce(field, mode, raw));
+    const adapted = override ? override(raw) : coerce(field, mode, raw);
+    return Result.map(Result.isResult(adapted) ? adapted : Result.succeed(adapted), (state) =>
+      toWireEntries(field.key, state),
+    );
   });
+  return Result.map(Result.all(entries), Arr.flatten);
+};
 
 /**
  * Derive the create adapter: validated all-string input → encoded create
@@ -629,25 +671,31 @@ const adaptFields = (
  * forward, blank or absent, is left out). `overrides` replace the default
  * per-field coercion for genuinely irregular fields (e.g. a create-time
  * fallback default).
+ *
+ * A `jsonArray` or `structured` field holding malformed JSON fails with an
+ * {@link InvalidFieldPayload}: the all-string input schema doesn't look
+ * inside it. Lift the result into a command with `Effect.fromResult`.
  */
 export const createAdapter =
   (commandPlan: CommandPlan, overrides: AdaptOverrides = {}) =>
-  (input: FormInputRecord): CommandPayload =>
-    R.fromEntries([
-      ...(commandPlan.clientId ? toWireEntries("id", trimToCarryForward(input.id)) : []),
-      ...adaptFields(commandPlan, overrides, "create", input),
-    ]);
+  (input: FormInputRecord): Result.Result<CommandPayload, InvalidFieldPayload> =>
+    Result.map(adaptFields(commandPlan, overrides, "create", input), (entries) =>
+      R.fromEntries([
+        ...(commandPlan.clientId ? toWireEntries("id", trimToCarryForward(input.id)) : []),
+        ...entries,
+      ]),
+    );
 
 /**
  * Derive the update adapter: validated all-string input → encoded update
  * command payload: an assigned value sets, `null` clears a clearable field,
  * and a field that carries forward is left out of the payload. The required
- * `id` passes through as-is — the command's canonical decode brands it.
+ * `id` passes through as-is — the command's canonical decode brands it. Fails
+ * as {@link createAdapter}'s does.
  */
 export const updateAdapter =
   (commandPlan: CommandPlan, overrides: AdaptOverrides = {}) =>
-  (input: FormInputRecord): CommandPayload =>
-    R.fromEntries([
-      ["id", input.id] as const,
-      ...adaptFields(commandPlan, overrides, "update", input),
-    ]);
+  (input: FormInputRecord): Result.Result<CommandPayload, InvalidFieldPayload> =>
+    Result.map(adaptFields(commandPlan, overrides, "update", input), (entries) =>
+      R.fromEntries([["id", input.id] as const, ...entries]),
+    );

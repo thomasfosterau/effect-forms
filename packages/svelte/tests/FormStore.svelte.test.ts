@@ -19,7 +19,9 @@
  */
 
 import { Constraints, FormBuilder, Result, State, Validate } from "@thomasfosterau/effect-forms";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -791,5 +793,85 @@ describe("a mounted form handles each change once", () => {
     ]);
 
     action.destroy();
+  });
+});
+
+describe("the validators' layer", () => {
+  class Usernames extends Context.Service<
+    Usernames,
+    { readonly isTaken: (name: string) => Effect.Effect<boolean> }
+  >()("test/Usernames") {}
+
+  /** A form whose username is checked through a layer that logs its lifetime. */
+  const mountForm = (isTaken: (name: string) => Effect.Effect<boolean>, log: Array<string>) => {
+    const layer = Layer.effect(
+      Usernames,
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          log.push("built");
+          return { isTaken };
+        }),
+        () => Effect.sync(() => log.push("released")),
+      ),
+    );
+    const store = createForm(
+      { schema: Schema.Struct({ username: Schema.String }), defaults: { username: "" } },
+      {
+        layer,
+        validators: (o) => [
+          Validate.on(o.key("username"), {
+            onChangeAsync: (name) =>
+              Effect.flatMap(Usernames, (usernames) =>
+                Effect.map(usernames.isTaken(name), (taken) => (taken ? "Taken" : undefined)),
+              ),
+          }),
+        ],
+      },
+    );
+    const node = document.createElement("form");
+    return { store, enhance: () => store.enhance(node) };
+  };
+
+  it("is built once per mount, and released when the form unmounts", async () => {
+    const log: Array<string> = [];
+    const { store, enhance } = mountForm((name) => Effect.succeed(name === "ada"), log);
+    const first = enhance();
+    store.set((o) => o.key("username"), "ada");
+    await vi.waitFor(() => expect(store.errorsAt((o) => o.key("username"))).toEqual(["Taken"]));
+    store.set((o) => o.key("username"), "grace");
+    await vi.waitFor(() => expect(store.errorsAt((o) => o.key("username"))).toEqual([]));
+    expect(log).toEqual(["built"]);
+
+    first.destroy();
+    await vi.waitFor(() => expect(log).toEqual(["built", "released"]));
+
+    const second = enhance();
+    store.set((o) => o.key("username"), "ada");
+    await vi.waitFor(() => expect(store.errorsAt((o) => o.key("username"))).toEqual(["Taken"]));
+    second.destroy();
+    await vi.waitFor(() => expect(log).toEqual(["built", "released", "built", "released"]));
+  });
+
+  it("outlives a validator still cleaning up after the unmount interrupts it", async () => {
+    const log: Array<string> = [];
+    const { store, enhance } = mountForm(
+      () =>
+        Effect.sync(() => log.push("checking")).pipe(
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() =>
+            Effect.delay(
+              Effect.sync(() => log.push("cleaned up")),
+              "5 millis",
+            ),
+          ),
+        ),
+      log,
+    );
+    const action = enhance();
+    store.set((o) => o.key("username"), "ada");
+    await vi.waitFor(() => expect(log).toEqual(["built", "checking"]));
+
+    action.destroy();
+    await vi.waitFor(() => expect(log).toEqual(["built", "checking", "cleaned up", "released"]));
   });
 });

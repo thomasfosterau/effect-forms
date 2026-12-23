@@ -1,9 +1,15 @@
-import { describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect, it } from "vite-plus/test";
 import type { Command } from "@thomasfosterau/effect-forms";
 import * as TriState from "@thomasfosterau/effect-ext/TriState";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type { Component } from "svelte";
 import { defineEntityForm, type EntityFormEntry } from "../src/EntityForm.ts";
+
+/** The payload of an adapter whose every field can be read. */
+const payloadOf = Result.getOrElse((error: Command.InvalidFieldPayload) =>
+  assert.fail(error.message),
+);
 
 // Synthetic command pair shaped like the creative-work family: a required
 // title, a required FK, an optional scalar, and a contributor list.
@@ -145,7 +151,9 @@ describe("defineEntityForm", () => {
     );
     const decode = decodeInput(withOverrides.createInput);
     expect(decode({ parentId: "p" })).toMatchObject({ parentId: "p" });
-    expect(withOverrides.adaptCreate({ title: " ", parentId: "p" }).title).toBe("Untitled");
+    expect(payloadOf(withOverrides.adaptCreate({ title: " ", parentId: "p" })).title).toBe(
+      "Untitled",
+    );
   });
 
   it("resolves submit labels lazily", () => {
@@ -176,7 +184,9 @@ describe("defineEntityForm", () => {
       decodeCreate({ title: "T", parentId: "9f8c1c2e-4b3a-4c5d-8e6f-0a1b2c3d4e5f" }),
     ).not.toHaveProperty("rows");
     expect(withOmit.createDefaults).not.toHaveProperty("rows");
-    expect(withOmit.adaptCreate({ title: "T", parentId: "p" })).not.toHaveProperty("rows");
+    expect(payloadOf(withOmit.adaptCreate({ title: "T", parentId: "p" }))).not.toHaveProperty(
+      "rows",
+    );
   });
 
   it("omits a kind-less field before classification, so it never throws at definition time", () => {

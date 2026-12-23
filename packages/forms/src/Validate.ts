@@ -27,7 +27,7 @@ import type * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaParser from "effect/SchemaParser";
 import { type FormErrors, issuesToErrors } from "./Errors.ts";
 import type { Focus } from "./Focus.ts";
-import type { FormValue } from "./Path.ts";
+import * as Path from "./Path.ts";
 import {
   filterOutputToFormIssues,
   type FormIssue,
@@ -67,7 +67,7 @@ const invalid = <A>(issue: SchemaIssue.Issue, format?: LeafFormatter): Validatio
  */
 export function validateValue<S extends Schema.Top>(
   schema: S,
-  input: FormValue,
+  input: Path.FormValue,
   format?: LeafFormatter,
 ): Effect.Effect<ValidationResult<S["Type"]>, never, S["DecodingServices"]> {
   return SchemaParser.decodeEffect(schema, { errors: "all" })(input).pipe(
@@ -88,7 +88,7 @@ export function validateValue<S extends Schema.Top>(
  */
 export function validateValueSync<S extends ServiceFreeSchema>(
   schema: S,
-  input: FormValue,
+  input: Path.FormValue,
   format?: LeafFormatter,
 ): ValidationResult<S["Type"]> {
   return Result.match(SchemaParser.decodeResult(schema, { errors: "all" })(input), {
@@ -253,6 +253,7 @@ export function on<S, V, R = never>(
   focus: Focus<S, V>,
   validators: FieldValidators<V, R>,
 ): BoundFieldValidators<S, R> {
+  const field = Path.toString(focus.path);
   return {
     path: focus.path,
     resolve: (trigger, data) => {
@@ -262,7 +263,15 @@ export function on<S, V, R = never>(
         onSome: (value): FieldRun<R> => ({
           sync: Option.map(resolved.sync, (validator) => runSyncFieldValidator(validator, value)),
           async: Option.map(resolved.async, (validator) =>
-            runAsyncFieldValidator(validator, value, resolved.asyncDebounce),
+            runAsyncFieldValidator(
+              // Inside the debounce, so the span times the validator alone.
+              (current: V) =>
+                Effect.withSpan(validator(current), "effect-forms/Validate.asyncFieldValidator", {
+                  attributes: { "form.field": field, "form.trigger": trigger },
+                }),
+              value,
+              resolved.asyncDebounce,
+            ),
           ),
         }),
       });

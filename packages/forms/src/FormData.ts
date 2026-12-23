@@ -26,6 +26,7 @@
  */
 
 import * as Arr from "effect/Array";
+import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
@@ -466,13 +467,29 @@ export function encode(data: Path.FormValue): FormData {
 }
 
 /**
- * Read and parse a `Request`'s form body, shaped by `schema` as in
- * {@link formDataToObject}. Errors (e.g. wrong content-type) reject.
+ * A `Request` whose body can't be read as a form (e.g. a JSON body, or a wrong
+ * content-type). `cause` is the platform's original rejection (from
+ * `request.formData()`).
  */
-export async function requestToObject(
+export class UnreadableBody extends Schema.TaggedError<
+  UnreadableBody,
+  { readonly brand: unique symbol }
+>()("UnreadableBody", {
+  cause: Schema.Defect(),
+}) {}
+
+/**
+ * Read and parse a `Request`'s form body, shaped by `schema` as in
+ * {@link formDataToObject}.
+ */
+export const requestToObject = (
   request: Request,
   schema?: Schema.Top,
-): Promise<FormBodyRecord> {
-  const formData = await request.formData();
-  return formDataToObject(formData, schema);
-}
+): Effect.Effect<FormBodyRecord, UnreadableBody> =>
+  Effect.map(
+    Effect.tryPromise({
+      try: () => request.formData(),
+      catch: (cause) => new UnreadableBody({ cause }),
+    }),
+    (formData) => formDataToObject(formData, schema),
+  );

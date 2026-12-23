@@ -136,8 +136,10 @@ export interface EntityFormDefinition {
   readonly updateInput: Command.FormInputField;
   readonly createDefaults: Readonly<Record<string, string>>;
   readonly updateDefaults: Readonly<Record<string, string>>;
-  readonly adaptCreate: (input: Command.FormInputRecord) => Command.CommandPayload;
-  readonly adaptUpdate: (input: Command.FormInputRecord) => Command.CommandPayload;
+  /** `Command.createAdapter` over the plan: the create payload, or why a posted field can't be read. */
+  readonly adaptCreate: ReturnType<typeof Command.createAdapter>;
+  /** `Command.updateAdapter` over the plan: the update payload, or why a posted field can't be read. */
+  readonly adaptUpdate: ReturnType<typeof Command.updateAdapter>;
   readonly submit: SubmitMessages;
   /** The create struct carries a client-generated id (idempotent retries). */
   readonly clientId: boolean;
@@ -201,7 +203,8 @@ export interface DefineEntityFormOptions<C extends CommandStructLike, U extends 
    * hatch. Each returns the field's `TriState` from
    * `@thomasfosterau/effect-ext/TriState` (`TriState.assign(value)`,
    * `TriState.clear` or `TriState.carryForward`), which the adapter encodes
-   * as the value, `null` or an absent key.
+   * as the value, `null` or an absent key, or a `Result` of it for a value
+   * that may not parse.
    */
   readonly adaptOverrides?: {
     readonly create?: Command.AdaptOverrides;

@@ -40,6 +40,7 @@ import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
+import * as RcRef from "effect/RcRef";
 import * as R from "effect/Record";
 import type * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -289,8 +290,9 @@ export interface FormOptions<S extends Validate.ServiceFreeSchema, A, Message, R
   ) => ReadonlyArray<Validate.BoundFieldValidators<A, R>>;
   /**
    * Services an async field validator or a builder's `refineEffect`
-   * refinement needs on its `R` channel. A `ManagedRuntime` is built from
-   * this once per store and reused for every client-side Effect run. Required
+   * refinement needs on its `R` channel. Built on the first such run and
+   * reused for the rest, then released when the form unmounts
+   * ({@link FormStore.enhance}'s `destroy`); a later run builds it again. Required
    * exactly when `R` is not `never` (see {@link createForm}'s overloads).
    */
   readonly layer?: Layer.Layer<R>;
@@ -454,7 +456,8 @@ export class FormStore<
   readonly #options: StoreOptions<S, A, Message, R>;
   readonly #mode: Mode.ParsedMode;
   readonly #attachmentKey = createAttachmentKey();
-  readonly #runtime: ManagedRuntime.ManagedRuntime<R, never>;
+  /** The runtime of `options.layer`, held by each run that uses its services. */
+  readonly #runtime: RcRef.RcRef<ManagedRuntime.ManagedRuntime<R, never>>;
   readonly #controller: Controller.FormController<A, Message>;
   /** The controller state last projected. */
   #projected: Controller.ControllerState<A, Message>;
@@ -534,9 +537,17 @@ export class FormStore<
     this.id = initial.id;
     this.#options = options;
     this.#mode = Mode.parse(options.mode);
-    this.#runtime = ManagedRuntime.make(options.layer);
-    // The scope is never closed: `destroy` cancels what runs in it, and the
-    // form may be mounted again.
+    // These scopes are never closed: `destroy` cancels what runs in the
+    // controller's and releases the runtime, and the form may be mounted again.
+    this.#runtime = storeRuntime.runSync(
+      RcRef.make({
+        acquire: Effect.acquireRelease(
+          Effect.sync(() => ManagedRuntime.make(options.layer)),
+          (runtime) => runtime.disposeEffect,
+        ),
+        idleTimeToLive: Duration.infinity,
+      }).pipe(Scope.provide(Scope.makeUnsafe())),
+    );
     this.#controller = storeRuntime.runSync(
       Controller.make<A, Message>(
         { ...initial, data: seed, errors: initial.errors ?? noErrors },
@@ -586,8 +597,10 @@ export class FormStore<
 
   /** `effect` with the services of `options.layer`, which is built on the first such run. */
   #provided<T>(effect: Effect.Effect<T, never, R>): Effect.Effect<T> {
-    return Effect.flatMap(this.#runtime.contextEffect, (services) =>
-      Effect.provide(effect, services),
+    return RcRef.get(this.#runtime).pipe(
+      Effect.flatMap((runtime) => runtime.contextEffect),
+      Effect.flatMap((services) => Effect.provide(effect, services)),
+      Effect.scoped,
     );
   }
 
@@ -1192,6 +1205,8 @@ export class FormStore<
           window.removeEventListener("beforeunload", beforeUnload);
         stopWatching();
         this.#dispatch(Controller.cancel);
+        // A run still being interrupted keeps the runtime until it ends.
+        storeRuntime.runFork(RcRef.invalidate(this.#runtime));
         if (Option.contains(this.#autoSubmitNode, node)) this.#autoSubmitNode = Option.none();
       },
     };

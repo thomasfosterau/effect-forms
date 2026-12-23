@@ -957,6 +957,7 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
         Effect.catchTag("SubmissionFailed", ({ message }) => failed(message, hooks)),
         Effect.scoped,
         Effect.ensuring(update((s) => ({ ...s, submitting: false, delayed: false }))),
+        Effect.withSpan("effect-forms/Controller.submit"),
         // An auto-submitting form can't send an edit made while it was sending.
         Effect.andThen(
           Effect.flatMap(current, (s) =>
