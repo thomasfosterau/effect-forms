@@ -26,6 +26,7 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
+import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as SchemaParser from "effect/SchemaParser";
 import { constraintsFromSchema, type InputConstraints } from "./Constraints.ts";
@@ -39,15 +40,17 @@ import {
   type Values,
 } from "./FormBuilder.ts";
 import { type FormBodyRecord, formDataToObject, requestToObject } from "./FormData.ts";
-import { type LeafFormatter, schemaIssuesToFormIssues } from "./Issues.ts";
+import { type FormIssue, type LeafFormatter, schemaIssuesToFormIssues } from "./Issues.ts";
 import {
   type FormState,
+  type InvalidFormState,
   make as makeFormState,
   invalid,
   valid,
   type MakeFormStateOptions,
   type ValidatedFormState,
 } from "./State.ts";
+import * as Steps from "./Steps.ts";
 
 /**
  * Everything {@link Form.validate} accepts: a posted body (`FormData`,
@@ -104,7 +107,41 @@ export interface Form<
   validate(
     input?: FormInput<S["Encoded"]>,
   ): Effect.Effect<ValidatedFormState<S["Type"], Blank, Message>, never, R>;
+  /** The steps the form is filled in over, in order; empty for one shown whole. */
+  readonly steps: Steps.StepList;
+  /**
+   * What a page does with a post: {@link validate} it, unless it comes from a
+   * step before the last (as `Steps.fieldName` in the body says), which is
+   * validated alone and answers {@link StepAnswered}.
+   */
+  submit(
+    input: FormInput<S["Encoded"]>,
+  ): Effect.Effect<Submitted<S["Type"], Blank, Message>, never, R>;
 }
+
+/** A step before the last was posted: `state` is the form to show next, at the step after it or at it again. */
+export interface StepAnswered<D, Message = unknown> {
+  readonly _tag: "StepAnswered";
+  /** `isValid` says whether the step passed. The form as a whole hasn't been validated. */
+  readonly state: FormState<D, Message>;
+}
+
+/** The whole form was posted: `state` is what {@link Form.validate} answers. */
+export interface WholeValidated<A, Blank = A, Message = unknown> {
+  readonly _tag: "WholeValidated";
+  readonly state: ValidatedFormState<A, Blank, Message>;
+}
+
+/** What {@link Form.submit} answers. */
+export type Submitted<A, Blank = A, Message = unknown> =
+  | StepAnswered<A | Blank, Message>
+  | WholeValidated<A, Blank, Message>;
+
+/** {@link Form.submit} of a whole form, validated by `state`. */
+const whole = <A, Blank, Message, R>(
+  validated: Effect.Effect<ValidatedFormState<A, Blank, Message>, never, R>,
+): Effect.Effect<Submitted<A, Blank, Message>, never, R> =>
+  Effect.map(validated, (state) => ({ _tag: "WholeValidated", state }));
 
 /** {@link Form.parse}: flatten a posted body shaped by `schema`, pass a plain record through. */
 const parseInput =
@@ -242,7 +279,16 @@ function bind<S extends Schema.Top, Message, Blank>(
       Effect.withSpan("effect-forms/Form.validate", { attributes: { "form.id": id } }),
     );
 
-  return { schema, id, constraints, empty, parse, validate };
+  return {
+    schema,
+    id,
+    constraints,
+    empty,
+    parse,
+    validate,
+    steps: [],
+    submit: (input) => whole(validate(input)),
+  };
 }
 
 /** Options for {@link fromBuilder}. Like {@link MakeFormOptions} but `defaults` is optional. */
@@ -265,12 +311,28 @@ export interface FromBuilderOptions<F extends Schema.Struct.Fields> {
  * `Blank`, and `validate` needs the fields' decoding services plus the
  * `refineEffect` refinements' `RefineR`.
  */
-export type BuilderForm<F extends Schema.Struct.Fields, RefineR, Message, Blank> = Form<
-  Schema.Struct<F>,
+export interface BuilderForm<
+  F extends Schema.Struct.Fields,
+  RefineR,
   Message,
   Blank,
-  Schema.Struct<F>["DecodingServices"] | RefineR
->;
+  StepId extends string = string,
+> extends Form<Schema.Struct<F>, Message, Blank, Schema.Struct<F>["DecodingServices"] | RefineR> {
+  /**
+   * Validate `step` alone: its fields, and the refinements it completes (see
+   * {@link module:effect-forms/Steps}). When it passes, the state is valid and
+   * at the next step, with nothing of that step reported yet; otherwise it is
+   * at `step` still. Its data is what was posted over the blank, not decoded.
+   */
+  validateStep(
+    step: StepId,
+    input: FormInput<BuilderEncoded<F>>,
+  ): Effect.Effect<
+    FormState<BuilderEncoded<F> | Blank, Message>,
+    never,
+    Schema.Struct<F>["DecodingServices"] | RefineR
+  >;
+}
 
 /**
  * Bind a {@link FormBuilder} to a {@link Form}. Collapses the builder to a
@@ -282,19 +344,37 @@ export type BuilderForm<F extends Schema.Struct.Fields, RefineR, Message, Blank>
  * holds a schema-derived blank per field, typed as what it is ({@link Blanks}:
  * `""`, `[]` or a struct of blanks), since a blank need not be a valid encoded
  * value.
+ *
+ * With {@link FormBuilder.steps}, every state says which step to show: the
+ * first when blank, and after a failed `validate` the first with an error.
  */
-export function fromBuilder<F extends Schema.Struct.Fields, RefineR, Message = unknown>(
-  builder: FormBuilder<F, RefineR>,
+export function fromBuilder<
+  F extends Schema.Struct.Fields,
+  RefineR,
+  Message = unknown,
+  StepId extends string = string,
+>(
+  builder: FormBuilder<F, RefineR, StepId>,
   options: FromBuilderOptions<F> & { readonly defaults: BuilderEncoded<F> },
-): BuilderForm<F, RefineR, Message, BuilderEncoded<F>>;
-export function fromBuilder<F extends Schema.Struct.Fields, RefineR, Message = unknown>(
-  builder: FormBuilder<F, RefineR>,
+): BuilderForm<F, RefineR, Message, BuilderEncoded<F>, StepId>;
+export function fromBuilder<
+  F extends Schema.Struct.Fields,
+  RefineR,
+  Message = unknown,
+  StepId extends string = string,
+>(
+  builder: FormBuilder<F, RefineR, StepId>,
   options?: FromBuilderOptions<F> & { readonly defaults?: never },
-): BuilderForm<F, RefineR, Message, Blanks<F>>;
-export function fromBuilder<F extends Schema.Struct.Fields, RefineR, Message = unknown>(
-  builder: FormBuilder<F, RefineR>,
+): BuilderForm<F, RefineR, Message, Blanks<F>, StepId>;
+export function fromBuilder<
+  F extends Schema.Struct.Fields,
+  RefineR,
+  Message = unknown,
+  StepId extends string = string,
+>(
+  builder: FormBuilder<F, RefineR, StepId>,
   options: FromBuilderOptions<F> = {},
-): BuilderForm<F, RefineR, Message, BuilderEncoded<F> | Blanks<F>> {
+): BuilderForm<F, RefineR, Message, BuilderEncoded<F> | Blanks<F>, StepId> {
   const schema = buildSchema(builder);
   const defaults: BuilderEncoded<F> | Blanks<F> =
     options.defaults ?? blankValues(builder.structFields);
@@ -305,62 +385,145 @@ export function fromBuilder<F extends Schema.Struct.Fields, RefineR, Message = u
   );
 
   const decode = SchemaParser.decodeUnknownEffect(schema, { errors: "all" });
+  const steps = builder.stepList;
+  const lastStep = Option.map(Arr.last(steps), (step) => step.id);
 
-  const validate: BuilderForm<F, RefineR, Message, BuilderEncoded<F> | Blanks<F>>["validate"] = (
-    input,
-  ) =>
-    toStructured(schema, input).pipe(
-      Effect.flatMap((submitted) =>
-        Option.match(submitted, {
+  type Held = BuilderEncoded<F> | Blanks<F>;
+  type Built = BuilderForm<F, RefineR, Message, Held, StepId>;
+  type Services = Schema.Struct<F>["DecodingServices"] | RefineR;
+  type Posted = FormBodyRecord | BuilderEncoded<F>;
+
+  const snapshot = { id: base.id, isPosted: true, constraints: base.constraints };
+  // On a failed validation the state carries the posted values merged over the
+  // blank, so the form re-renders what the user typed.
+  const failed = (
+    object: Posted,
+    issues: ReadonlyArray<FormIssue>,
+  ): InvalidFormState<Held, Message> => {
+    const errors = issuesToErrors(issues);
+    return atStep(
+      invalid<Held, Message>({ ...defaults, ...object }, { ...snapshot, errors }),
+      Option.orElse(Steps.withErrors(steps, errors), () => lastStep),
+    );
+  };
+
+  const empty: Built["empty"] = (overrides) =>
+    base.empty(
+      Option.match(Steps.first(steps), {
+        onNone: () => ({ ...overrides }),
+        onSome: (step) => ({ step, ...overrides }),
+      }),
+    );
+
+  const validateWhole = (
+    object: Posted,
+  ): Effect.Effect<ValidatedFormState<Values<F>, Held, Message>, never, Services> =>
+    decode(object).pipe(
+      Effect.matchEffect({
+        onSuccess: (data) =>
+          Effect.map(runAsyncRefinements(builder, data), (issues) =>
+            Arr.isReadonlyArrayNonEmpty(issues)
+              ? failed(object, issues)
+              : atStep(valid<Values<F>, Message>(data, snapshot), lastStep),
+          ),
+        onFailure: (issue) =>
+          Effect.succeed(failed(object, schemaIssuesToFormIssues(issue, options.leafFormatter))),
+      }),
+    );
+
+  const validateOne = Effect.fnUntraced(function* (step: string, object: Posted) {
+    const own = yield* Steps.fieldIssues(builder, step, object, options.leafFormatter);
+    const issues = Arr.isReadonlyArrayNonEmpty(own)
+      ? own
+      : yield* Steps.refinementIssues(builder, step, object);
+    if (Arr.isReadonlyArrayNonEmpty(issues)) {
+      return atStep<FormState<Held, Message>>(failed(object, issues), Option.some(step));
+    }
+    const next = Steps.after(steps, step);
+    return atStep(
+      makeFormState<Held, Message>(
+        { ...defaults, ...object },
+        // The next step hasn't been posted, so what it lacks isn't yet an error.
+        { ...snapshot, isPosted: Option.isNone(next) },
+      ),
+      Option.orElse(next, () => Option.some(step)),
+    );
+  });
+
+  const postedStep = (object: Posted): Option.Option<string> =>
+    P.hasProperty(object, Steps.fieldName)
+      ? Option.liftPredicate(object[Steps.fieldName], P.isString)
+      : Option.none();
+
+  /** The posted object, and the step it says it comes from, if that is one of the form's. */
+  const read = (
+    input?: FormInput<BuilderEncoded<F>>,
+  ): Effect.Effect<
+    Option.Option<{ readonly object: Posted; readonly step: Option.Option<string> }>
+  > =>
+    Effect.map(
+      toStructured(schema, input),
+      Option.map((object) =>
+        Arr.isReadonlyArrayEmpty(steps)
+          ? { object, step: Option.none() }
+          : { object: withoutStep(object), step: Steps.known(steps, postedStep(object)) },
+      ),
+    );
+
+  const validate: Built["validate"] = (input) =>
+    read(input).pipe(
+      Effect.flatMap(
+        Option.match({
           onNone: () =>
-            Effect.succeed<ValidatedFormState<Values<F>, BuilderEncoded<F> | Blanks<F>, Message>>({
-              ...base.empty(),
+            Effect.succeed<ValidatedFormState<Values<F>, Held, Message>>({
+              ...empty(),
               isValid: false,
             }),
-          onSome: (object) => {
-            // On a failed validation the state carries the posted values merged
-            // over the blank, so the form re-renders what the user typed.
-            const posted = { ...defaults, ...object };
-            return decode(object).pipe(
-              Effect.matchEffect({
-                onSuccess: (data) =>
-                  runAsyncRefinements(builder, data).pipe(
-                    Effect.map((issues) =>
-                      Arr.match(issues, {
-                        onEmpty: () =>
-                          valid<Values<F>, Message>(data, {
-                            id: base.id,
-                            isPosted: true,
-                            constraints: base.constraints,
-                          }),
-                        onNonEmpty: (failures) =>
-                          invalid<BuilderEncoded<F> | Blanks<F>, Message>(posted, {
-                            id: base.id,
-                            isPosted: true,
-                            constraints: base.constraints,
-                            errors: issuesToErrors(failures),
-                          }),
-                      }),
-                    ),
-                  ),
-                onFailure: (issue) =>
-                  Effect.succeed(
-                    invalid<BuilderEncoded<F> | Blanks<F>, Message>(posted, {
-                      id: base.id,
-                      isPosted: true,
-                      constraints: base.constraints,
-                      errors: issuesToErrors(
-                        schemaIssuesToFormIssues(issue, options.leafFormatter),
-                      ),
-                    }),
-                  ),
-              }),
-            );
-          },
+          onSome: ({ object }) => validateWhole(object),
         }),
       ),
       Effect.withSpan("effect-forms/Form.validate", { attributes: { "form.id": base.id } }),
     );
 
-  return { ...base, validate };
+  const validateStep: Built["validateStep"] = (step, input) =>
+    read(input).pipe(
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.succeed<FormState<Held, Message>>(empty()),
+          onSome: ({ object }) => validateOne(step, object),
+        }),
+      ),
+      Effect.withSpan("effect-forms/Form.validateStep", {
+        attributes: { "form.id": base.id, "form.step": step },
+      }),
+    );
+
+  const submit: Built["submit"] = (input) =>
+    Effect.flatMap(
+      read(input),
+      Option.match({
+        onNone: () => whole(validate()),
+        onSome: ({ object, step }) =>
+          Option.match(
+            Option.filter(step, (id) => !Steps.isLast(steps, id)),
+            {
+              onNone: () => whole(validateWhole(object)),
+              onSome: (id): Effect.Effect<Submitted<Values<F>, Held, Message>, never, Services> =>
+                Effect.map(validateOne(id, object), (state) => ({ _tag: "StepAnswered", state })),
+            },
+          ),
+      }),
+    ).pipe(Effect.withSpan("effect-forms/Form.submit", { attributes: { "form.id": base.id } }));
+
+  return { ...base, empty, validate, validateStep, submit, steps };
+}
+
+/** `state` at `step`, if there is one. */
+const atStep = <S extends FormState<unknown>>(state: S, step: Option.Option<string>): S =>
+  Option.match(step, { onNone: () => state, onSome: (id) => ({ ...state, step: id }) });
+
+/** A posted object without its hidden step field, which is no data of the form's. */
+function withoutStep<A>(object: A): A;
+function withoutStep(object: FormBodyRecord): FormBodyRecord {
+  return R.filter(object, (_, key) => key !== Steps.fieldName);
 }

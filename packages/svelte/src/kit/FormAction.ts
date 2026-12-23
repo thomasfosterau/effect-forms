@@ -268,6 +268,9 @@ const unrecognisedResult = <A, E>(
 /**
  * Validate `request` against `form`, then:
  *
+ * - a step before the last of a form with steps → a `Success` carrying the
+ *   form at the next step, or a `Failure` at the same one, status 400; the
+ *   command never runs;
  * - invalid → a `Failure` carrying the form state (nested errors + posted
  *   values), status 400, and the command never runs;
  * - valid → run the command (wrapped in the idempotent retry when
@@ -306,8 +309,15 @@ export async function runFormAction<
   const redact = (state: FormState<S["Type"] | Blank>) => describedFiles(redactOwn(state));
   const classify = options.classify ?? jsonapiFailure;
   const program = Effect.flatMap(
-    form.validate(request),
-    (state): Effect.Effect<FormActionResult<S["Type"] | Blank>, E | CommandRejected> => {
+    form.submit(request),
+    (submitted): Effect.Effect<FormActionResult<S["Type"] | Blank>, E | CommandRejected> => {
+      if (P.isTagged(submitted, "StepAnswered")) {
+        const answered = redact(submitted.state);
+        return Effect.succeed(
+          answered.isValid ? Result.success(answered) : Result.failure(answered, 400),
+        );
+      }
+      const { state } = submitted;
       if (!state.isValid) return Effect.succeed(Result.failure(redact(state), 400));
       const idempotent = options.idempotent;
       const command =
@@ -327,7 +337,10 @@ export async function runFormAction<
             return Option.match(failure, {
               onSome: (recognised) =>
                 Effect.sync(() =>
-                  Result.failure(redact(routeFailure(state, recognised)), recognised.status),
+                  Result.failure(
+                    redact(State.atErrors(routeFailure(state, recognised), form.steps)),
+                    recognised.status,
+                  ),
                 ),
               onNone: () =>
                 unrecognisedResult<S["Type"] | Blank, E>(
@@ -367,7 +380,9 @@ const actionData = <A>(data: FormActionData<A>): FormActionData<A> => data;
  * - success → `redirect(303, locationFor(output, input))`;
  * - an invalid submission or a recognised command failure →
  *   `fail(status, { form })`, carrying the (redacted) state;
- * - an unrecognised failure → `fail(500, { message })` (or a rethrow).
+ * - an unrecognised failure → `fail(500, { message })` (or a rethrow);
+ * - a step before the last of a form with steps → `{ form }` at the next step,
+ *   or `fail(400, { form })` at the same one.
  *
  * Wire it into `export const actions`; the client `createForm` store applies
  * the returned `form` via {@link enhanceForm} (or `applyActionResult`).
@@ -423,8 +438,7 @@ export function formAction<
         fail(failure.status, actionData<S["Type"] | Blank>({ form: failure.state })),
       Error: (error) =>
         fail(error.status, actionData<S["Type"] | Blank>({ message: error.message })),
-      // `runFormAction` answers success with a redirect; a success result
-      // carrying state is echoed back as-is.
+      // A step that passed: the page renders the next one.
       Success: (success) => actionData<S["Type"] | Blank>({ form: success.state }),
     });
   };

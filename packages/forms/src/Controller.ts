@@ -35,6 +35,7 @@ import * as Path from "./Path.ts";
 import { keepFiles } from "./FileField.ts";
 import type { FormActionResult } from "./Result.ts";
 import type { FormState } from "./State.ts";
+import * as Steps from "./Steps.ts";
 import {
   computeDataApplication,
   type FormUpdate,
@@ -115,6 +116,8 @@ export interface ControllerState<A, Message = unknown> {
   readonly isPosted: boolean;
   /** The status message, if any. */
   readonly message: Option.Option<Message>;
+  /** The step on show, or `None` for a form without steps. */
+  readonly step: Option.Option<string>;
   /** Whether a submission is in flight. */
   readonly submitting: boolean;
   /** Whether the submission in flight has passed {@link ControllerOptions.delay}. */
@@ -155,6 +158,45 @@ export function refinementsOf<F extends { readonly [key: string]: ServiceFreeSch
         onSuccess: (values) => FormBuilder.runAsyncRefinements(builder, values),
       }),
     ),
+  );
+}
+
+/** How a form with steps is validated in the browser: see {@link stepsOf}. */
+export interface StepValidation<R = never> {
+  /** The steps, in order. */
+  readonly steps: Steps.StepList;
+  /** What a step's schemas and synchronous refinements find wrong. */
+  readonly fieldIssues: (
+    step: string,
+    data: Path.FormValue,
+    format?: LeafFormatter,
+  ) => Effect.Effect<ReadonlyArray<FormIssue>>;
+  /** What its `refineEffect` refinements do, in a form with any. */
+  readonly refinementIssues?: (
+    step: string,
+    data: Path.FormValue,
+  ) => Effect.Effect<ReadonlyArray<FormIssue>, never, R>;
+}
+
+/** The {@link StepValidation} of `builder`, or `None` when it has no steps. */
+export function stepsOf<F extends { readonly [key: string]: ServiceFreeSchema }, RefineR>(
+  builder: FormBuilder.FormBuilder<F, RefineR>,
+): Option.Option<StepValidation<RefineR>> {
+  if (Arr.isReadonlyArrayEmpty(builder.stepList)) return Option.none();
+  const schema = FormBuilder.buildSchema(builder);
+  const validation: StepValidation<RefineR> = {
+    steps: builder.stepList,
+    fieldIssues: (step, data, format) =>
+      Steps.fieldIssues(builder, step, FormBody.readInputs(data, schema), format),
+  };
+  return Option.some(
+    Arr.isReadonlyArrayEmpty(FormBuilder.asyncRefinements(builder))
+      ? validation
+      : {
+          ...validation,
+          refinementIssues: (step, data) =>
+            Steps.refinementIssues(builder, step, FormBody.readInputs(data, schema)),
+        },
   );
 }
 
@@ -221,6 +263,11 @@ export interface Validated {
   readonly _tag: "Validated";
 }
 
+/** Return to the step before: see {@link back}. */
+export interface SteppedBack {
+  readonly _tag: "SteppedBack";
+}
+
 /** Return to the baseline: see {@link reset}. */
 export interface Reset<A> {
   readonly _tag: "Reset";
@@ -252,6 +299,7 @@ export type FieldEvent<A, Message = unknown> =
   | Touched
   | Validated
   | Refused
+  | SteppedBack
   | InputReported
   | Reset<A>
   | Reverted
@@ -436,6 +484,9 @@ export const validate: Validated = { _tag: "Validated" };
  */
 export const refuse: Refused = { _tag: "Refused" };
 
+/** Show the step before, keeping the data and its errors; nothing at the first. */
+export const back: SteppedBack = { _tag: "SteppedBack" };
+
 /** Return the form to its baseline, or to `values` as the new baseline, interrupting its validators. */
 export const reset = <A>(values: Option.Option<A> = Option.none()): Reset<A> => ({
   _tag: "Reset",
@@ -509,6 +560,12 @@ export interface ControllerOptions<A, R = never> {
   readonly validators?: ReadonlyArray<BoundFieldValidators<A, R>>;
   /** A whole-form async validator: see {@link refinementsOf}. */
   readonly refinements?: FormRefinements<R>;
+  /**
+   * The form's steps: see {@link stepsOf}. They replace `schema` and
+   * `refinements` as what validates the form, which then covers the steps up to
+   * the one on show: what a later step lacks is no error yet.
+   */
+  readonly steps?: StepValidation<R>;
   /** Overrides how schema issues are worded. */
   readonly validationFormat?: LeafFormatter;
   /** Return to the baseline after a successful submission. */
@@ -556,6 +613,13 @@ export interface FormController<A, Message = unknown, R = never> {
     send: Effect.Effect<FormActionResult<A, Message>, SubmissionFailed, SendR>,
     hooks?: SubmitHooks<A, Message>,
   ) => Effect.Effect<void, never, SendR>;
+  /**
+   * Validate the step on show, its `refineEffect` refinements included, and go
+   * to the next if it passes. Answers whether it passed: at the last step, or in
+   * a form without steps, it goes nowhere. A step that fails counts as posted, so
+   * its errors show.
+   */
+  readonly next: Effect.Effect<boolean>;
   /** Run `effect` after `delay` in the controller's scope, replacing any run still pending under `key`. */
   readonly schedule: (
     key: string,
@@ -633,7 +697,13 @@ export const fieldStatus = (
   return Option.exists(verdict, (v) => v.isJudged) ? "Valid" : "NotValidated";
 };
 
-const initialState = <A, Message>(source: FormState<A, Message>): ControllerState<A, Message> => ({
+const initialState = <A, Message>(
+  source: FormState<A, Message>,
+  steps: Steps.StepList,
+): ControllerState<A, Message> => ({
+  step: Option.orElse(Steps.known(steps, Option.fromUndefinedOr(source.step)), () =>
+    Option.orElse(Steps.withErrors(steps, source.errors), () => Steps.first(steps)),
+  ),
   data: source.data,
   settled: source.data,
   initial: source.data,
@@ -730,10 +800,12 @@ const withoutRun = <A, Message>(
 const afterReset = <A, Message>(
   state: ControllerState<A, Message>,
   values: Option.Option<A>,
+  steps: Steps.StepList,
 ): ControllerState<A, Message> => {
   const data = Option.getOrElse(values, () => state.initial);
   return {
     ...state,
+    step: Steps.first(steps),
     data,
     settled: data,
     initial: data,
@@ -757,11 +829,16 @@ const afterReset = <A, Message>(
 const afterHydrate = <A, Message>(
   state: ControllerState<A, Message>,
   from: FormState<A, Message>,
+  steps: Steps.StepList,
 ): ControllerState<A, Message> => {
   const isRefused = from.isPosted && !from.isValid;
   const data = isRefused ? keepFiles(from.data, state.data) : from.data;
   return {
     ...state,
+    step: Steps.known(steps, Option.fromUndefinedOr(from.step)).pipe(
+      Option.orElse(() => Steps.withErrors(steps, from.errors)),
+      Option.orElse(() => state.step),
+    ),
     data,
     settled: data,
     errors: { client: Errors.noErrors, server: from.errors },
@@ -771,6 +848,59 @@ const afterHydrate = <A, Message>(
     isValid: from.isValid,
     isPosted: from.isPosted,
     message: Option.fromUndefinedOr(from.message),
+  };
+};
+
+/** What {@link afterStep} answers. */
+interface StepJudgement<A, Message> {
+  readonly state: ControllerState<A, Message>;
+  readonly passed: boolean;
+}
+
+/**
+ * The state once step `id` has been found to have `issues`, and whether it
+ * passed. The other steps' errors stay; what the server said of this one stays
+ * too, but doesn't hold the user back.
+ */
+const afterStep = <A, Message>(
+  state: ControllerState<A, Message>,
+  issues: ReadonlyArray<FormIssue>,
+  steps: Steps.StepList,
+  id: string,
+): StepJudgement<A, Message> => {
+  const isHere = (path: FormPath): boolean => Option.contains(Steps.ofPath(steps, path), id);
+  const passed =
+    Arr.isReadonlyArrayEmpty(issues) &&
+    !Arr.some(R.keys(state.inputIssues), (key) => isHere(Path.fromString(key)));
+  const elsewhere = Arr.filter(
+    Errors.flattenErrors(state.errors.client),
+    ({ path }) => Arr.isReadonlyArrayNonEmpty(path) && !isHere(path),
+  );
+  const client = withInputIssues(
+    Errors.issuesToErrors([...elsewhere, ...issues]),
+    state.inputIssues,
+  );
+  const onward = passed ? Steps.after(steps, id) : Option.none();
+  const errors = { ...state.errors, client };
+  const verdictPaths: ReadonlyArray<FormPath> = Option.match(
+    Arr.findFirst(steps, (step) => step.id === id && !Steps.isLast(steps, id)),
+    { onNone: () => [[]], onSome: ({ fields }) => Arr.map(fields, (field) => [field]) },
+  );
+  return {
+    passed,
+    state: judged({
+      ...Arr.reduce(verdictPaths, state, (judging, path) =>
+        withVerdict(judging, { path, isDeep: true, isJudged: true }),
+      ),
+      errors,
+      hasValidated: true,
+      refinementPaths: [],
+      step: Option.orElse(onward, () => Option.some(id)),
+      // The next step starts afresh, unless it already has something to show.
+      isPosted: Option.isSome(onward)
+        ? Errors.hasErrors(Errors.mergeSourced(errors))
+        : !passed || state.isPosted,
+    }),
   };
 };
 
@@ -798,6 +928,7 @@ const afterSubmit = <A, Message>(
     readonly isSuccess: boolean;
     readonly resetForm: boolean;
     readonly autoSubmit: boolean;
+    readonly steps: Steps.StepList;
   },
 ): ControllerState<A, Message> => {
   const applied =
@@ -811,13 +942,19 @@ const afterSubmit = <A, Message>(
         });
   const data = Option.getOrElse(applied.data, () => state.data);
   const isValid = update.isValid ?? state.isValid;
+  const errors = update.errors ?? Errors.noErrors;
+  const step =
+    options.isSuccess && options.resetForm
+      ? Steps.first(options.steps)
+      : Option.orElse(Steps.withErrors(options.steps, errors), () => state.step);
   return {
     ...state,
+    step,
     data,
     settled: Option.getOrElse(applied.data, () => state.settled),
     initial: Option.getOrElse(applied.rebaseTo, () => state.initial),
     touched: Option.isSome(applied.rebaseTo) ? {} : state.touched,
-    errors: { client: Errors.noErrors, server: update.errors ?? Errors.noErrors },
+    errors: { client: Errors.noErrors, server: errors },
     verdicts: wholeForm,
     hasValidated: true,
     message: Option.fromUndefinedOr(update.message),
@@ -839,6 +976,9 @@ const messagesOf = (issues: ReadonlyArray<FormIssue>): ReadonlyArray<string> =>
 
 /** The {@link FormController.schedule} key of the debounced whole-form validation. */
 const VALIDATION_KEY = "validate";
+
+/** The {@link ControllerState.validating} key of the refinements {@link FormController.next} awaits. */
+const STEP_KEY = "step";
 
 /**
  * A headless form over `source` (a server's state, or `Form.make(…).empty()`).
@@ -877,7 +1017,9 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
   Effect.gen(function* () {
     type S = ControllerState<A, Message>;
     const services = yield* Effect.context<R>();
-    const state = yield* SubscriptionRef.make(initialState(source));
+    const { steps } = options;
+    const stepList = steps?.steps ?? [];
+    const state = yield* SubscriptionRef.make(initialState(source, stepList));
     const fieldValidators = yield* Ref.make<Readonly<Record<string, BoundFieldValidators<A, R>>>>(
       R.fromEntries(
         Arr.map(options.validators ?? [], (bound) => [Path.toString(bound.path), bound] as const),
@@ -892,16 +1034,45 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
     const current = SubscriptionRef.get(state);
     const update = (f: (state: S) => S): Effect.Effect<void> => SubscriptionRef.update(state, f);
 
-    /** The client error tree of `data` under the schema (empty without one). */
-    const schemaErrors = (data: A): Errors.FormErrors => {
-      if (schema === undefined) return Errors.noErrors;
-      const result = validateValueSync(
-        schema,
-        FormBody.readInputs(data, schema),
-        options.validationFormat,
+    /** The issues `issuesOf` finds in each step the user has reached. */
+    const reachedIssues = <Services>(
+      step: Option.Option<string>,
+      issuesOf: (id: string) => Effect.Effect<ReadonlyArray<FormIssue>, never, Services>,
+    ): Effect.Effect<ReadonlyArray<FormIssue>, never, Services> =>
+      Effect.map(
+        Effect.forEach(
+          Option.match(step, { onNone: () => [], onSome: (id) => Steps.upTo(stepList, id) }),
+          issuesOf,
+          { concurrency: "unbounded" },
+        ),
+        Arr.flatten,
       );
+
+    /**
+     * The client error tree of the current data under the schema (empty without
+     * one), or under the steps the user has reached.
+     */
+    const schemaErrors = Effect.fnUntraced(function* () {
+      const { data, step } = yield* current;
+      const format = options.validationFormat;
+      if (steps !== undefined) {
+        return Errors.issuesToErrors(
+          yield* reachedIssues(step, (id) => steps.fieldIssues(id, data, format)),
+        );
+      }
+      if (schema === undefined) return Errors.noErrors;
+      const result = validateValueSync(schema, FormBody.readInputs(data, schema), format);
       return result.isValid ? Errors.noErrors : result.errors;
-    };
+    });
+
+    /** The whole-form async validation of `s`, if there is any. */
+    const refine = (s: S): Option.Option<Effect.Effect<ReadonlyArray<FormIssue>, never, R>> =>
+      steps === undefined
+        ? Option.map(Option.fromUndefinedOr(refinements), (run) => run(s.data))
+        : Option.map(Option.fromUndefinedOr(steps.refinementIssues), (run) =>
+            reachedIssues(s.step, (id) => run(id, s.data)),
+          );
+    const hasSchema = schema !== undefined || steps !== undefined;
 
     const schedule: FormController<A, Message, R>["schedule"] = (key, delay, effect) =>
       FiberMap.run(scheduled, key, Effect.delay(effect, delay), { startImmediately: true });
@@ -938,13 +1109,11 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
       );
       const sync = Option.flatMap(run, (r) => r.sync);
       const revalidates = mode.revalidate === (trigger === "change" ? "onChange" : "onBlur");
-      const messages = Option.match(sync, {
-        onSome: (issues) => Option.some(messagesOf(issues)),
-        onNone: () =>
-          isPosted && revalidates && schema !== undefined
-            ? Option.some(Option.getOrElse(Errors.getError(schemaErrors(data), path), () => []))
-            : Option.none(),
-      });
+      const messages = Option.isSome(sync)
+        ? Option.some(messagesOf(sync.value))
+        : isPosted && revalidates && hasSchema
+          ? Option.some(Option.getOrElse(Errors.getError(yield* schemaErrors(), path), () => []))
+          : Option.none();
       if (Option.isSome(messages)) {
         yield* update((s) => ({
           ...withFieldMessages(s, path, messages.value),
@@ -969,26 +1138,61 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
       );
 
     const validateNow = Effect.fnUntraced(function* () {
-      if (schema !== undefined) {
+      if (hasSchema) {
+        const errors = yield* schemaErrors();
         yield* update((s) =>
           judged({
             ...s,
-            errors: { ...s.errors, client: withInputIssues(schemaErrors(s.data), s.inputIssues) },
+            errors: { ...s.errors, client: withInputIssues(errors, s.inputIssues) },
             verdicts: wholeForm,
             hasValidated: true,
           }),
         );
       }
-      if (refinements !== undefined) {
-        const { data } = yield* current;
-        yield* runValidator("", refinements(data), withRefinements);
+      const refinement = refine(yield* current);
+      if (Option.isSome(refinement)) yield* runValidator("", refinement.value, withRefinements);
+    });
+
+    /** Whether the form is at its last step, or has none: only then is there a form to submit. */
+    const isComplete = (s: S): boolean =>
+      Option.match(s.step, { onNone: () => true, onSome: (id) => Steps.isLast(stepList, id) });
+
+    /** What step `id` of `steps` finds wrong with `data`: its refinements run once its fields are valid. */
+    const stepIssues = Effect.fnUntraced(function* (
+      { fieldIssues, refinementIssues }: StepValidation<R>,
+      id: string,
+      data: A,
+    ) {
+      const own = yield* fieldIssues(id, data, options.validationFormat);
+      if (Arr.isReadonlyArrayNonEmpty(own) || refinementIssues === undefined) return own;
+      const run = yield* Ref.updateAndGet(runs, (n) => n + 1);
+      yield* update((s) => ({ ...s, validating: { ...s.validating, [STEP_KEY]: run } }));
+      return yield* refinementIssues(id, data).pipe(
+        Effect.provide(services),
+        Effect.ensuring(update((s) => withoutRun(s, STEP_KEY, run))),
+      );
+    });
+
+    const advance: () => Effect.Effect<boolean> = Effect.fnUntraced(function* () {
+      const { data, step } = yield* current;
+      if (steps === undefined || Option.isNone(step)) {
+        yield* validateNow();
+        return (yield* current).isValid;
       }
+      const issues = yield* stepIssues(steps, step.value, data);
+      const now = yield* current;
+      // Something else moved the form on meanwhile, or an edit outdated the answer.
+      if (!Option.contains(now.step, step.value)) return false;
+      if (now.data !== data) return yield* advance();
+      const judgement = afterStep(now, issues, stepList, step.value);
+      yield* SubscriptionRef.set(state, judgement.state);
+      return judgement.passed;
     });
 
     /** In an `autoSubmit` mode, submit a valid form holding changes no submission has sent. */
     const autoSubmit = Effect.fnUntraced(function* () {
       const s = yield* current;
-      if (mode.autoSubmit && s.isValid && hasUnsubmittedChanges(s)) {
+      if (mode.autoSubmit && isComplete(s) && s.isValid && hasUnsubmittedChanges(s)) {
         yield* options.onAutoSubmit ?? Effect.void;
       }
     });
@@ -1056,11 +1260,11 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
         InputReported: ({ path, issue }) =>
           Effect.gen(function* () {
             const key = Path.toString(path);
-            const { data, inputIssues, isPosted } = yield* current;
+            const { inputIssues, isPosted } = yield* current;
             if (Option.isNone(issue) && !R.has(inputIssues, key)) return;
             const validates = isPosted || mode.validation !== "onSubmit";
             const messages = validates
-              ? Option.getOrElse(Errors.getError(schemaErrors(data), path), () => [])
+              ? Option.getOrElse(Errors.getError(yield* schemaErrors(), path), () => [])
               : [];
             yield* update((s) =>
               judged({
@@ -1080,10 +1284,15 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
             );
           }),
         Refused: () => update((s) => ({ ...s, isPosted: true })),
+        SteppedBack: () =>
+          update((s) => {
+            const before = Option.flatMap(s.step, (id) => Steps.before(stepList, id));
+            return Option.isSome(before) ? { ...s, step: before } : s;
+          }),
         Reset: ({ values }) =>
           interrupt(FiberMap.clear(validators)).pipe(
             Effect.andThen(interrupt(FiberMap.remove(scheduled, VALIDATION_KEY))),
-            Effect.andThen(update((s) => afterReset(s, values))),
+            Effect.andThen(update((s) => afterReset(s, values, stepList))),
           ),
         Reverted: () =>
           update((s) =>
@@ -1098,7 +1307,7 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
               }),
             }),
           ),
-        Hydrated: ({ state: from }) => update((s) => afterHydrate(s, from)),
+        Hydrated: ({ state: from }) => update((s) => afterHydrate(s, from, stepList)),
         Cancelled: () =>
           Effect.andThen(
             interrupt(FiberMap.clear(validators)),
@@ -1133,6 +1342,7 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
           isSuccess: P.isTagged(result, "Success"),
           resetForm: options.resetForm ?? false,
           autoSubmit: mode.autoSubmit,
+          steps: stepList,
         }),
       );
       yield* hooks.onUpdated ?? Effect.void;
@@ -1183,6 +1393,7 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
       setFieldValidators: (bound) =>
         Ref.update(fieldValidators, (all) => ({ ...all, [Path.toString(bound.path)]: bound })),
       submit,
+      next: Effect.suspend(advance),
       schedule,
     };
   });

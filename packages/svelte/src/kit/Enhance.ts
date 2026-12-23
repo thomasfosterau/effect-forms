@@ -28,6 +28,10 @@ export interface EnhanceTarget<A> extends ServerStateTarget<A> {
   submitting: boolean;
   /** The `enctype` its file inputs need, if it has any — see `FormStore.encoding`. */
   readonly encoding?: FormEncoding;
+  /** Whether submitting sends the form, rather than going to its next step — see `FormStore.isLastStep`. */
+  readonly isLastStep?: boolean;
+  /** Go to the next step, if the one on show passes — see `FormStore.next`. */
+  next?(node: HTMLFormElement): Promise<boolean>;
   /** Move the user to the errors just applied — see `FormStore.focusErrors`. */
   focusErrors?(node: HTMLFormElement): Promise<boolean>;
 }
@@ -46,7 +50,8 @@ export interface EnhancedFormProps extends FormEncoding {
  * `page.form` / `page.status` exactly once. So a validation failure replaces
  * whatever `page.form` an earlier submit left (a `fail(500, { message })`, say)
  * instead of leaving it on screen beside the new field errors. The store's
- * `focusOnError` and `scrollToError` options then apply.
+ * `focusOnError` and `scrollToError` options then apply. In a form with steps,
+ * submitting before the last goes to the next one in the browser instead.
  *
  * @example
  * ```svelte
@@ -65,7 +70,13 @@ export function enhanceForm<A>(form: EnhanceTarget<A>): EnhancedFormProps {
     method: "post",
     ...form.encoding,
     [createAttachmentKey()]: (node: HTMLFormElement) => {
-      const enhanced = enhance(node, () => {
+      const enhanced = enhance(node, ({ cancel }) => {
+        if (form.isLastStep === false && form.next !== undefined) {
+          cancel();
+          void form.next(node);
+          // Nothing was sent, so there is no result to handle.
+          return async () => {};
+        }
         form.submitting = true;
         return async ({ result, update }) => {
           form.submitting = false;

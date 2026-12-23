@@ -43,6 +43,29 @@ Anything else, and any defect in an Effect command, is unexpected. By default it
 
 `redact` runs on every state echoed back to the browser (an invalid submission and a routed command failure), whose `data` is otherwise the submitted values. It defaults to `redactSensitive`, which blanks every string under a field whose name contains a word such as `password`, `passphrase`, `passcode`, `secret`, `pin`, `otp`, `cvc` or `cvv` (in camelCase, snake_case or kebab-case: `newPassword`, `client_secret`), and replaces every posted `File` with its `{ name, size, type }` (or drops it, under such a field). Any `File` a `redact` of your own leaves in is replaced the same way, because SvelteKit can't serialise one. A `redact` of your own replaces the default, so compose with it to keep that: `redact: (state) => blankApiKey(redactSensitive(state))`. Pass `redact: (state) => state` only if the form holds no secrets at all.
 
+### Multi-step forms
+
+`formAction` takes a form with [steps](../forms/builder.md#steps) as it is. A step before the last answers `{ form }` at the next step, or `fail(400, { form })` at the same one. The command runs only when the whole form is valid, and a failure it routes to a field shows that field's step. Give the store what the action answered, so the page also works without JavaScript:
+
+```svelte
+<script lang="ts">
+  let { form: answered } = $props();
+  const form = createForm(join, { id: "join" });
+  if (answered?.form) form.restore(answered.form);
+</script>
+
+<form {...enhanceForm(form)}>
+  {#each form.stepInputs as input (input.name)}<input {...input} />{/each}
+  <!-- the fields of form.step, as in "The store" -->
+</form>
+```
+
+With JavaScript, `enhanceForm` changes step in the browser and posts only the last one.
+
+`redact` applies to every step's answer, so without JavaScript a password typed in an earlier step is blank by the last. Ask for passwords in the last step.
+
+The runnable copy is [`packages/svelte/tests/kit/examples/Join.svelte`](https://github.com/thomasfosterau/effect-forms/blob/trunk/packages/svelte/tests/kit/examples/Join.svelte) and its action, [`join.page.server.ts`](https://github.com/thomasfosterau/effect-forms/blob/trunk/packages/svelte/tests/kit/examples/join.page.server.ts).
+
 ### Worked example: a login action
 
 A hand-written sign-in action typically hand-rolls validation, password blanking, 401 → generic message, a rethrow for anything else, and a same-origin redirect. With `/kit` it becomes:
