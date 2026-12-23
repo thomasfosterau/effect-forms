@@ -19,11 +19,14 @@ import { type Attachment, createAttachmentKey } from "svelte/attachments";
 import { applyActionResult, type ServerStateTarget } from "../SvelteKit.ts";
 
 /**
- * The store {@link enhanceForm} drives: its `submitting` flag plus the
- * failure write {@link applyActionResult} makes (every `FormStore` is one).
+ * The store {@link enhanceForm} drives: its `submitting` flag, the
+ * failure write {@link applyActionResult} makes and, where it has one, the
+ * move to the errors afterwards (every `FormStore` is one).
  */
 export interface EnhanceTarget<A> extends ServerStateTarget<A> {
   submitting: boolean;
+  /** Move the user to the errors just applied — see `FormStore.focusErrors`. */
+  focusErrors?(node: HTMLFormElement): Promise<boolean>;
 }
 
 /** The spreadable `<form>` props: the POST method plus the enhance attachment under its symbol key. */
@@ -39,7 +42,8 @@ export interface EnhancedFormProps {
  * default `update` (with `reset: false`), which applies the result to
  * `page.form` / `page.status` exactly once. So a validation failure replaces
  * whatever `page.form` an earlier submit left (a `fail(500, { message })`, say)
- * instead of leaving it on screen beside the new field errors.
+ * instead of leaving it on screen beside the new field errors. The store's
+ * `focusOnError` and `scrollToError` options then apply.
  *
  * @example
  * ```svelte
@@ -61,8 +65,9 @@ export function enhanceForm<A>(form: EnhanceTarget<A>): EnhancedFormProps {
         form.submitting = true;
         return async ({ result, update }) => {
           form.submitting = false;
-          applyActionResult(form, result);
+          const isInvalid = applyActionResult(form, result);
           await update({ reset: false });
+          if (isInvalid) await form.focusErrors?.(node);
         };
       });
       return () => enhanced.destroy();

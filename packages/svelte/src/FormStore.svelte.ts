@@ -27,6 +27,7 @@ import {
   Result,
   State,
   Submission,
+  Summary,
   Validate,
 } from "@thomasfosterau/effect-forms";
 import * as Arr from "effect/Array";
@@ -45,8 +46,9 @@ import * as R from "effect/Record";
 import type * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { untrack } from "svelte";
+import { tick, untrack } from "svelte";
 import { type Attachment, createAttachmentKey } from "svelte/attachments";
+import type { HTMLInputTypeAttribute } from "svelte/elements";
 import { validateField } from "./ClientValidate.ts";
 import { detachedData } from "./DetachedData.svelte.ts";
 import {
@@ -55,6 +57,13 @@ import {
   objectToFormData,
   parseActionResult,
 } from "./EnhanceCore.ts";
+import {
+  firstInvalid,
+  type FocusOnError,
+  moveTo,
+  type ScrollToError,
+  summaryOf,
+} from "./ErrorFocus.ts";
 import { dispatchChange, type FieldListener, type FormListeners } from "./Listeners.ts";
 import { computeTainted, isAnyTainted, isTaintedAt, type TaintedFields } from "./Tainted.ts";
 
@@ -122,6 +131,24 @@ export interface FieldMeta {
   readonly isDirty: boolean;
   /** Whether the current value is (still, or again) equal to the field's default. */
   readonly isDefaultValue: boolean;
+  /**
+   * Where the field's validation stands, by its own messages, shown or not:
+   * `NotValidated` until something judges the current value, `Validating`
+   * while its async validators run, then `Valid` or `Invalid`.
+   */
+  readonly status: Controller.FieldStatus;
+}
+
+/** The attributes {@link FieldHandle.attrs} answers, for one input. */
+export interface FieldAttributes extends InputConstraint {
+  readonly id: string;
+  readonly name: string;
+  readonly type?: HTMLInputTypeAttribute;
+  /** Present while the field shows an error. */
+  readonly "aria-invalid"?: "true";
+  /** The id of the element listing the field's messages: {@link FieldHandle.errorsId}. */
+  readonly "aria-describedby": string;
+  readonly onblur: () => void;
 }
 
 /**
@@ -139,14 +166,18 @@ export type FieldHost<A extends Path.FormValue> = Pick<
   | "isTouchedAt"
   | "isDirtyAt"
   | "isDefaultValueAt"
+  | "statusAt"
   | "handleBlur"
->;
+> & {
+  /** The form's id, which prefixes its field ids. */
+  readonly id: string;
+};
 
 /**
  * A typed, reactive handle to one field, returned by {@link FormStore.field}.
- * Bundles everything a single input needs — `bind:value={field.value}`,
- * `name={field.name}`, `onblur={field.handleBlur}`, `{...field.constraints}`,
- * `field.visibleErrors`, `field.meta` — instead of wiring each by hand. The
+ * Bundles everything a single input needs — `{...field.attrs("text")}`,
+ * `bind:value={field.value}`, `field.visibleErrors` under `field.errorsId`,
+ * `field.meta` — instead of wiring each by hand. The
  * field is named by a {@link Focus.Lens} into the store's data `A`, so
  * `value` is the field's own type `V`.
  */
@@ -155,12 +186,18 @@ export class FieldHandle<A extends Path.FormValue, V> {
   readonly #focus: Focus.Lens<A, V>;
   /** The path in flat field-name notation — use as the input's `name` attribute. */
   readonly name: string;
+  /** The input's `id`: the form's id and the field's path, the same on the server and in the browser. */
+  readonly id: string;
+  /** The `id` for the element listing this field's messages, which the input's `aria-describedby` names. */
+  readonly errorsId: string;
 
   /** A handle on `focus` in `store`; {@link FormStore.field} builds these. */
   constructor(store: FieldHost<A>, focus: Focus.Lens<A, V>) {
     this.#store = store;
     this.#focus = focus;
     this.name = Focus.name(focus);
+    this.id = Summary.fieldId(store.id, focus.path);
+    this.errorsId = Summary.errorsId(store.id, focus.path);
   }
 
   /** The field's current value. Assignable — `bind:value={field.value}` works. */
@@ -187,6 +224,29 @@ export class FieldHandle<A extends Path.FormValue, V> {
     return this.#store.constraintAt(this.#focus);
   }
 
+  /**
+   * Every attribute this field's input needs, to spread onto it: `id`,
+   * `name`, `type`, the native {@link constraints}, the blur handler, and the
+   * ARIA attributes that tie it to its messages. `aria-invalid` follows {@link
+   * visibleErrors}, so an untouched field isn't announced as wrong. Leave
+   * `type` out for a `<select>` or `<textarea>`.
+   *
+   * A checkbox gets no constraints: `required` on one means "must be ticked",
+   * not "must have a value". The options of a radio group share the field, so
+   * give each its own `id` after the spread.
+   */
+  attrs(type?: HTMLInputTypeAttribute): FieldAttributes {
+    const attributes: Mutable<FieldAttributes> = {
+      id: this.id,
+      name: this.name,
+      "aria-describedby": this.errorsId,
+      onblur: this.handleBlur,
+    };
+    if (type !== undefined) attributes.type = type;
+    if (Arr.isReadonlyArrayNonEmpty(this.visibleErrors)) attributes["aria-invalid"] = "true";
+    return type === "checkbox" ? attributes : { ...this.constraints, ...attributes };
+  }
+
   /** This field's {@link FieldMeta}. */
   get meta(): FieldMeta {
     const isBlurred = this.#store.isTouchedAt(this.#focus);
@@ -196,6 +256,7 @@ export class FieldHandle<A extends Path.FormValue, V> {
       isBlurred,
       isDirty,
       isDefaultValue: this.#store.isDefaultValueAt(this.#focus),
+      status: this.#store.statusAt(this.#focus),
     };
   }
 
@@ -333,6 +394,26 @@ export interface FormOptions<S extends Validate.ServiceFreeSchema, A, Message, R
    * `destroy`.
    */
   readonly listeners?: FormListeners;
+  /**
+   * Where focus goes when a submission fails: the first invalid field in the
+   * document (the default), the element carrying {@link
+   * FormStore.summaryProps}, or `false` to leave it alone. Applies to a
+   * submission the server rejected and to one `onSubmit` cancelled because
+   * {@link FormStore.validate} found errors, never to an auto-submit.
+   */
+  readonly focusOnError?: FocusOnError;
+  /**
+   * How the page scrolls there: `"auto"` (the default, following CSS),
+   * `"smooth"` (unless the user prefers reduced motion) or `false`. With
+   * `focusOnError: false` it scrolls only if set.
+   */
+  readonly scrollToError?: ScrollToError;
+  /**
+   * What {@link FormStore.errorSummary} calls each field, by field name
+   * (`author.name`, `tags[0]`). A field left out takes its schema's `title`
+   * annotation, else its name.
+   */
+  readonly labels?: Readonly<Record<string, string>>;
 }
 
 /** The options a {@link FormStore} is constructed with: {@link FormOptions} with its `layer` supplied. */
@@ -409,6 +490,13 @@ export interface FormProps {
   readonly [attachmentKey: symbol]: Attachment<HTMLFormElement>;
 }
 
+/** The attributes of the error summary element: {@link FormStore.summaryProps}. */
+export interface SummaryProps {
+  readonly id: string;
+  readonly tabindex: -1;
+  readonly role?: "alert";
+}
+
 /** A reactive form, returned by {@link createForm}. */
 export class FormStore<
   S extends Validate.ServiceFreeSchema,
@@ -448,6 +536,7 @@ export class FormStore<
    */
   #dirtied: Readonly<Record<string, boolean>> = $state.raw({});
   #validating: Readonly<Record<string, number>> = $state.raw({});
+  #verdicts: ReadonlyArray<Controller.Verdict> = $state.raw([]);
   /** Whether *any* validation (whole-form or per-field) has run yet — see {@link canSubmit}. */
   #hasValidated = $state(false);
   #lastSubmitOutcome: Option.Option<"success" | "failure"> = $state.raw(Option.none());
@@ -488,6 +577,21 @@ export class FormStore<
   readonly formErrors: readonly string[] = $derived(
     Option.getOrElse(Errors.getError(this.#mergedErrors, []), () => []),
   );
+  /**
+   * Every visible field message with its field's id and label, in the schema's
+   * field order: an error summary whose lines link to their inputs
+   * (`href="#{fieldId}"`). The form-level messages are {@link formErrors}.
+   */
+  readonly errorSummary: ReadonlyArray<Summary.Entry> = $derived.by(() => {
+    const { schema, labels } = this.#options;
+    const options: Mutable<Summary.SummaryOptions> = {
+      id: this.id,
+      isVisible: (path) => this.#showsErrorsAt(path),
+    };
+    if (schema !== undefined) options.schema = schema;
+    if (labels !== undefined) options.labels = labels;
+    return Summary.make(this.#mergedErrors, options);
+  });
   /** Whether any async field validator or `refineEffect` run is currently in flight. */
   readonly isValidating: boolean = $derived(!R.isEmptyReadonlyRecord(this.#validating));
   /** Whether the form has ever been submitted (attempted). */
@@ -570,6 +674,7 @@ export class FormStore<
     this.isPosted = initial.isPosted;
     this.isValid = initial.isValid;
     this.#hasValidated = state.hasValidated;
+    this.#verdicts = state.verdicts;
   }
 
   /** The controller's options: the store's own, with the validators' services provided. */
@@ -659,6 +764,7 @@ export class FormStore<
     this.#dirtied = next.dirtied;
     this.#validating = next.validating;
     this.#hasValidated = next.hasValidated;
+    this.#verdicts = next.verdicts;
     this.#lastSubmitOutcome = next.lastSubmitOutcome;
     this.#projectPublic(last, next);
   }
@@ -710,6 +816,43 @@ export class FormStore<
   }
 
   /**
+   * Spreadable attributes for the element that shows {@link errorSummary}:
+   * `<div {...form.summaryProps}>`. They let {@link focusErrors} find and
+   * focus it, and with `focusOnError: "summary"` make it an alert, announced
+   * as it appears. Render it only while there is something to report.
+   */
+  get summaryProps(): SummaryProps {
+    const props: SummaryProps = { id: `${this.id}-error-summary`, tabindex: -1 };
+    return this.#options.focusOnError === "summary" ? { ...props, role: "alert" } : props;
+  }
+
+  /**
+   * Once the page shows them, move the user to the visible errors as
+   * `focusOnError` and `scrollToError` say, answering whether there was
+   * somewhere to go. A failed submission does this by itself; call it after
+   * reporting errors some other way ({@link setServerState}, say). `node` is
+   * the `<form>`, by default the one {@link enhance} is on. When no field can
+   * be focused, or no summary is rendered, the other is tried.
+   */
+  async focusErrors(node?: HTMLFormElement): Promise<boolean> {
+    const { focusOnError = "first-invalid" } = this.#options;
+    const { scrollToError = focusOnError === false ? false : "auto" } = this.#options;
+    await tick();
+    const form = Option.orElse(Option.fromUndefinedOr(node), () => this.#autoSubmitNode);
+    if (Option.isNone(form)) return false;
+    if (focusOnError === false && scrollToError === false) return false;
+    const movement = { focus: focusOnError !== false, scroll: scrollToError };
+    const field = firstInvalid(form.value, this.errorSummary);
+    const summary = summaryOf(form.value, this.summaryProps.id);
+    const found =
+      focusOnError === "summary"
+        ? Option.orElse(summary, () => field)
+        : Option.orElse(field, () => summary);
+    if (Option.isSome(found)) moveTo(found.value, movement);
+    return Option.isSome(found);
+  }
+
+  /**
    * The focus on the whole of the form's data: the root every other focus is
    * built from (`form.root.key("author").key("name")`). A store method also
    * accepts a function of it (`(o) => o.key("author")`).
@@ -751,10 +894,18 @@ export class FormStore<
 
   /** Whether the async validator(s) of the field `at` names are currently running. */
   isValidatingAt<V>(at: At<A, V>): boolean {
-    const path = this.#pathOf(at);
-    return (
-      this.#validating[Controller.validatorKey(path, "change")] !== undefined ||
-      this.#validating[Controller.validatorKey(path, "blur")] !== undefined
+    return Controller.isValidatingAt(this.#validating, this.#pathOf(at));
+  }
+
+  /** Where the validation of the field `at` names stands — see {@link FieldMeta.status}. */
+  statusAt<V>(at: At<A, V>): Controller.FieldStatus {
+    return Controller.fieldStatus(
+      {
+        errors: { client: this.#clientErrors, server: this.#serverErrors },
+        validating: this.#validating,
+        verdicts: this.#verdicts,
+      },
+      this.#pathOf(at),
     );
   }
 
@@ -918,10 +1069,15 @@ export class FormStore<
    * posting.
    */
   shouldShowError<V>(at: At<A, V>): boolean {
+    return this.#showsErrorsAt(this.#pathOf(at));
+  }
+
+  /** {@link shouldShowError} at a runtime path. */
+  #showsErrorsAt(path: FormPath): boolean {
     return Controller.shouldShowError(this.#mode, {
       isPosted: this.isPosted,
-      isTainted: () => this.taintedAt(at),
-      isTouched: () => this.isTouchedAt(at),
+      isTainted: () => isTaintedAt(this.tainted, path),
+      isTouched: () => this.#touched[Path.toString(path)] === true,
     });
   }
 
@@ -1016,7 +1172,7 @@ export class FormStore<
   /** Submit via the enhanced node, if one is mounted and not already in flight. */
   #autoSubmit(): void {
     if (this.submitting || Option.isNone(this.#autoSubmitNode)) return;
-    void this.#runSubmit(this.#autoSubmitNode.value);
+    void this.#runSubmit(this.#autoSubmitNode.value, Option.none(), true);
   }
 
   /**
@@ -1071,13 +1227,17 @@ export class FormStore<
     );
   }
 
-  /** The caller's submission callbacks as the controller's hooks, each seeing the state projected. */
-  #submitHooks(): Controller.SubmitHooks<A, Message> {
+  /**
+   * The caller's submission callbacks as the controller's hooks, each seeing
+   * the state projected; `onAnswered` runs once an answer is applied.
+   */
+  #submitHooks(onAnswered: () => void): Controller.SubmitHooks<A, Message> {
     const { onResult, onUpdate, onUpdated, onRedirect, onError } = this.#options;
     return {
       onResult: (result) => attempt(() => onResult?.({ result })),
       onUpdate: (update, result) => attempt(() => onUpdate?.({ update, result })),
       onUpdated: attempt(() => {
+        onAnswered();
         this.#project();
         onUpdated?.({
           form: { data: this.data, errors: this.#mergedErrors, isValid: this.isValid },
@@ -1099,7 +1259,8 @@ export class FormStore<
 
   async #runSubmit(
     node: HTMLFormElement,
-    submitter: Option.Option<HTMLElement> = Option.none(),
+    submitter: Option.Option<HTMLElement>,
+    isAutoSubmit: boolean,
   ): Promise<void> {
     // `new FormData(node, submitter)` folds the clicked button's name/value in,
     // matching the native no-JS POST; the auto-submit path calls this with no
@@ -1119,17 +1280,33 @@ export class FormStore<
         resolved = Option.some(result);
       },
     });
-    if (cancelled) return;
+    if (cancelled) {
+      if (!Errors.hasErrors(this.#clientErrors)) return;
+      this.#dispatch(Controller.refuse);
+      await this.#focusSubmitErrors(node, isAutoSubmit);
+      return;
+    }
 
     const send = Option.match(resolved, {
       onNone: () => this.#send(formData, node),
       onSome: (result) => Effect.succeed(result),
     });
     this.#dispatch(Controller.adopt(this.#handOver()));
-    const submitted = storeRuntime.runPromise(this.#controller.submit(send, this.#submitHooks()));
+    // An answer that changed nothing (an error, a redirect) leaves no new errors to go to.
+    let isAnswered = false;
+    const hooks = this.#submitHooks(() => {
+      isAnswered = true;
+    });
+    const submitted = storeRuntime.runPromise(this.#controller.submit(send, hooks));
     this.#project();
     await submitted;
     this.#project();
+    if (isAnswered) await this.#focusSubmitErrors(node, isAutoSubmit);
+  }
+
+  /** {@link focusErrors} for a submission the user made: an auto-submit must not take focus from what they are typing. */
+  async #focusSubmitErrors(node: HTMLFormElement, isAutoSubmit: boolean): Promise<void> {
+    if (!isAutoSubmit && Errors.hasErrors(this.#mergedErrors)) await this.focusErrors(node);
   }
 
   /**
@@ -1165,7 +1342,7 @@ export class FormStore<
   enhance = (node: HTMLFormElement) => {
     const handleSubmit = (event: SubmitEvent): void => {
       event.preventDefault();
-      void this.#runSubmit(node, Option.fromNullishOr(event.submitter));
+      void this.#runSubmit(node, Option.fromNullishOr(event.submitter), false);
     };
     node.addEventListener("submit", handleSubmit);
 

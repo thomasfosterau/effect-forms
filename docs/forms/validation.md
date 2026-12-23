@@ -37,4 +37,17 @@ Modules are exposed as Effect-style namespaces (`Form`, `State`, `Result`, `Erro
 - **Unreadable fields.** The adapters return a `Result`: a `jsonArray` or `structured` field posted as malformed JSON fails with a `Command.InvalidFieldPayload` (`InvalidJsonRowsError` or `InvalidStructuredJsonError`), which the all-string input schema can't catch. In an `Effect` command: `Effect.fromResult(adaptCreate(input)).pipe(Effect.flatMap(createThing))`. An override that parses its value may return a `Result` as well.
 - **Tracing.** `validate`, a builder's `refineEffect` refinements, each async field validator and a `Controller` submission run in spans named `effect-forms/<Module>.<function>` (`effect-forms/Form.validate` carries `form.id`; `effect-forms/Validate.asyncFieldValidator` carries `form.field` and `form.trigger`, and leaves out the debounce), so a slow one shows in your app's traces.
 
+## Compared with `effect/ui`'s `Validation`
+
+`effect/ui` has a `Validation` module (experimental, since Effect 4.2) that also tracks a form's fields. This library doesn't build on it, because a posted form needs things it leaves out:
+
+|                | `effect/ui` `Validation`                                    | This library                                                     |
+| -------------- | ----------------------------------------------------------- | ---------------------------------------------------------------- |
+| Rules          | A list of predicates and messages per field                 | One Schema for the whole form, shared by server and browser      |
+| Shape          | A flat record of fields                                     | Nested structs, arrays and records, addressed by path            |
+| Request bodies | Not decoded                                                 | `FormData` / `URLSearchParams` / `Request` decoded to that shape |
+| Result         | Each field's state, derived for a `effect/ui` Model         | A JSON `FormState` that crosses the SSR boundary                 |
+
+The field states do share their names: `Controller.fieldStatus` (the Svelte bindings' `field.meta.status`) answers `NotValidated`, `Validating`, `Valid` or `Invalid`. Use `Validation` for a form inside an `effect/ui` app that posts nothing.
+
 See also [Errors](errors.md) and [Constraints](constraints.md).

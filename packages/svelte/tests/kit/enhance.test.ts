@@ -161,4 +161,30 @@ describe("enhanceForm", () => {
     expect(applyAction).not.toHaveBeenCalled();
     expect(setServerState).not.toHaveBeenCalled();
   });
+
+  it("moves to the first invalid field once a validation failure is applied", async () => {
+    const { store } = realStore();
+    const { submit, node } = attach(store);
+    const input = document.createElement("input");
+    input.name = "name";
+    node.append(input);
+    document.body.append(node);
+    const applied = vi.fn<() => Promise<void>>(async () => {
+      expect(document.activeElement).not.toBe(input);
+    });
+    await finish(
+      await submitWith(submit, node),
+      node,
+      {
+        type: "failure",
+        status: 422,
+        location: "/",
+        data: { form: { data: { name: "" }, errors: { name: ["Required"] } } },
+      },
+      applied,
+    );
+    expect(applied).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(input);
+    node.remove();
+  });
 });

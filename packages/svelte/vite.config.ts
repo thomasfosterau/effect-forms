@@ -27,10 +27,9 @@ export default defineConfig(({ mode }) => ({
         dependsOn: [siblingBuild],
         cache: { env: ["VITEST_MAX_WORKERS", "NODE_OPTIONS"], input: cacheInputs, output: [] },
       },
-      // No `--fail-on-warnings`: with no `.svelte` components, svelte-check
-      // always warns "No svelte input files were found".
       check: {
-        command: "tsc -p tsconfig.check.json && svelte-check --tsconfig ./tsconfig.check.json",
+        command:
+          "tsc -p tsconfig.check.json && svelte-check --fail-on-warnings --tsconfig ./tsconfig.check.json",
         dependsOn: [siblingBuild],
         cache: { input: cacheInputs, output: [] },
       },
@@ -46,7 +45,7 @@ export default defineConfig(({ mode }) => ({
   // `unbundle` keeps `FormStore.svelte.ts` as `.svelte.js` in `dist/`, so the
   // consumer's Svelte compiler processes its runes.
   pack: {
-    entry: ["src/*.ts", "src/kit/*.ts", "!src/DetachedData.svelte.ts"],
+    entry: ["src/*.ts", "src/kit/*.ts", "!src/DetachedData.svelte.ts", "!src/ErrorFocus.ts"],
     // SvelteKit's virtual modules resolve only inside the consumer's
     // SvelteKit build; they are never bundled or resolved here.
     deps: {

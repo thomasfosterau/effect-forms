@@ -394,3 +394,70 @@ describe("Controller: submissions", () => {
       }),
   );
 });
+
+const statusOf = (form: Controller.FormController<Post, string>, path: FormPath) =>
+  Effect.map(get(form), (state) => Controller.fieldStatus(state, path));
+
+describe("Controller: a field's status", () => {
+  it.effect("follows the last validation, until the field is edited", () =>
+    Effect.gen(function* () {
+      const form = yield* Controller.make(seed, { schema: Post });
+      assert.strictEqual(yield* statusOf(form, ["title"]), "NotValidated");
+      yield* form.dispatch(Controller.validate);
+      assert.strictEqual(yield* statusOf(form, ["title"]), "Invalid");
+      assert.strictEqual(yield* statusOf(form, ["rows", 0, "name"]), "Valid");
+      yield* form.dispatch(Controller.set(rowName(0), "z"));
+      assert.strictEqual(yield* statusOf(form, ["rows", 0, "name"]), "NotValidated");
+      assert.strictEqual(yield* statusOf(form, ["rows", 1, "name"]), "Valid");
+      yield* form.dispatch(Controller.reset());
+      assert.strictEqual(yield* statusOf(form, ["title"]), "NotValidated");
+    }),
+  );
+
+  it.effect("an edited array's own validators don't judge its rows", () =>
+    Effect.gen(function* () {
+      const form = yield* Controller.make(seed, {
+        validators: [Validate.on(rows, { onChange: () => undefined })],
+      });
+      yield* form.dispatch(Controller.append(rows, { name: "" }));
+      assert.strictEqual(yield* statusOf(form, ["rows"]), "Valid");
+      assert.strictEqual(yield* statusOf(form, ["rows", 3, "name"]), "NotValidated");
+    }),
+  );
+
+  it.effect("is Validating while an async validator runs, for that field only", () =>
+    Effect.gen(function* () {
+      const form = yield* Controller.make(seed, {
+        validators: [
+          Validate.on(title, {
+            onChangeAsync: (value) =>
+              Effect.as(Effect.sleep("1 second"), value === "free" ? undefined : "Taken"),
+          }),
+        ],
+      });
+      yield* form.dispatch(Controller.set(title, "free"));
+      assert.strictEqual(yield* statusOf(form, ["title"]), "Validating");
+      assert.strictEqual(yield* statusOf(form, ["rows"]), "NotValidated");
+      yield* TestClock.adjust("1 second");
+      assert.strictEqual(yield* statusOf(form, ["title"]), "Valid");
+      yield* form.dispatch(Controller.set(title, "used"));
+      yield* TestClock.adjust("1 second");
+      assert.strictEqual(yield* statusOf(form, ["title"]), "Invalid");
+    }),
+  );
+});
+
+describe("Controller: refuse", () => {
+  it.effect("shows every error, and then revalidates a field as it is fixed", () =>
+    Effect.gen(function* () {
+      const form = yield* Controller.make(seed, { schema: Post });
+      yield* form.dispatch(Controller.validate);
+      assert.deepStrictEqual(yield* form.visibleErrorsAt(title), []);
+      yield* form.dispatch(Controller.refuse);
+      assert.lengthOf(yield* form.visibleErrorsAt(title), 1);
+      yield* form.dispatch(Controller.set(title, "Hello"));
+      assert.deepStrictEqual(yield* form.visibleErrorsAt(title), []);
+      assert.strictEqual((yield* get(form)).submissionAttempts, 0);
+    }),
+  );
+});

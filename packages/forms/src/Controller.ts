@@ -47,6 +47,21 @@ import {
   validateValueSync,
 } from "./Validate.ts";
 
+/** Whether a field has been judged as it now stands. */
+export interface Verdict {
+  readonly path: FormPath;
+  /** Whether it covers every field beneath `path` too (an edit, a whole-form validation), or `path` alone. */
+  readonly isDeep: boolean;
+  readonly isJudged: boolean;
+}
+
+/**
+ * Where a field's validation stands: nothing has judged its current value,
+ * its async validators are running, or its messages say it is valid or not.
+ * The names are those of `effect/ui`'s `Validation`.
+ */
+export type FieldStatus = "NotValidated" | "Validating" | "Valid" | "Invalid";
+
 /** Everything a form tracks between renders. Plain and immutable: each change is a new value. */
 export interface ControllerState<A, Message = unknown> {
   /** The form's current data. */
@@ -70,11 +85,17 @@ export interface ControllerState<A, Message = unknown> {
   readonly validating: Readonly<Record<string, number>>;
   /** Where the last refinements run reported issues, so the next can clear exactly those. */
   readonly refinementPaths: ReadonlyArray<FormPath>;
+  /**
+   * Which fields' messages are up to date, as of the last validation or
+   * submission, or the last edit since: the latest verdict covering a path
+   * applies. Read it with {@link fieldStatus}.
+   */
+  readonly verdicts: ReadonlyArray<Verdict>;
   /** Whether anything has judged the data yet (a pristine form isn't presumed invalid). */
   readonly hasValidated: boolean;
   /** Whether the last validation or submission found no errors. */
   readonly isValid: boolean;
-  /** Whether the state came from a submission. */
+  /** Whether the state came from a submission, one stopped by {@link refuse} included. */
   readonly isPosted: boolean;
   /** The status message, if any. */
   readonly message: Option.Option<Message>;
@@ -161,6 +182,11 @@ export interface Blurred {
   readonly listener: Effect.Effect<void>;
 }
 
+/** A submission was stopped before it was sent: see {@link refuse}. */
+export interface Refused {
+  readonly _tag: "Refused";
+}
+
 /** A field's touched flag was set: see {@link touch}. */
 export interface Touched {
   readonly _tag: "Touched";
@@ -203,6 +229,7 @@ export type FieldEvent<A, Message = unknown> =
   | Blurred
   | Touched
   | Validated
+  | Refused
   | Reset<A>
   | Reverted
   | Hydrated<A, Message>
@@ -380,6 +407,12 @@ export const touch = (focus: HasPath, touched = true): Touched => ({
 /** Validate the whole form against its schema now, then start its refinements. */
 export const validate: Validated = { _tag: "Validated" };
 
+/**
+ * Stop a submission before it is sent because the form is invalid: the form
+ * counts as posted, so every error shows and fixing a field revalidates it.
+ */
+export const refuse: Refused = { _tag: "Refused" };
+
 /** Return the form to its baseline, or to `values` as the new baseline, interrupting its validators. */
 export const reset = <A>(values: Option.Option<A> = Option.none()): Reset<A> => ({
   _tag: "Reset",
@@ -401,6 +434,13 @@ export const cancel: Cancelled = { _tag: "Cancelled" };
 /** The {@link ControllerState.validating} key of a field's async validator for `trigger`. */
 export const validatorKey = (path: FormPath, trigger: FieldTrigger): string =>
   `${Path.toString(path)}:${trigger}`;
+
+/** Whether an async validator of the field at `path` is running. */
+export const isValidatingAt = (
+  validating: Readonly<Record<string, number>>,
+  path: FormPath,
+): boolean =>
+  R.has(validating, validatorKey(path, "change")) || R.has(validating, validatorKey(path, "blur"));
 
 /** Whether the field at `path`, or anything beneath it, differs from the baseline. */
 export const isTaintedAt = <A extends Path.FormValue, Message>(
@@ -490,6 +530,48 @@ export interface FormController<A, Message = unknown, R = never> {
   ) => Effect.Effect<void>;
 }
 
+/** The {@link ControllerState.verdicts} of a form judged as a whole. */
+const wholeForm: ReadonlyArray<Verdict> = [{ path: [], isDeep: true, isJudged: true }];
+
+/** Whether `verdict` says anything about the field at `path`. */
+const covers = (verdict: Verdict, path: FormPath): boolean =>
+  Path.isUnder(path, verdict.path) && (verdict.isDeep || path.length === verdict.path.length);
+
+/** `state` with `verdict` its latest, dropping the earlier ones it supersedes. */
+const withVerdict = <A, Message>(
+  state: ControllerState<A, Message>,
+  verdict: Verdict,
+): ControllerState<A, Message> => ({
+  ...state,
+  verdicts: [
+    ...Arr.filter(
+      state.verdicts,
+      (last) => !covers(verdict, last.path) || (last.isDeep && !verdict.isDeep),
+    ),
+    verdict,
+  ],
+});
+
+/** `state` with a field's own validators' `messages` in place, which judge that field alone. */
+const withFieldMessages = <A, Message>(
+  state: ControllerState<A, Message>,
+  path: FormPath,
+  messages: ReadonlyArray<string>,
+): ControllerState<A, Message> =>
+  withVerdict(withClientMessages(state, path, messages), { path, isDeep: false, isJudged: true });
+
+/** The {@link FieldStatus} of the field at `path`, by its own messages (shown or not). */
+export const fieldStatus = (
+  state: Pick<ControllerState<unknown>, "errors" | "validating" | "verdicts">,
+  path: FormPath,
+): FieldStatus => {
+  if (isValidatingAt(state.validating, path)) return "Validating";
+  const messages = Errors.getError(Errors.mergeSourced(state.errors), path);
+  if (Option.exists(messages, Arr.isReadonlyArrayNonEmpty)) return "Invalid";
+  const verdict = Arr.findLast(state.verdicts, (v) => covers(v, path));
+  return Option.exists(verdict, (v) => v.isJudged) ? "Valid" : "NotValidated";
+};
+
 const initialState = <A, Message>(source: FormState<A, Message>): ControllerState<A, Message> => ({
   data: source.data,
   settled: source.data,
@@ -500,6 +582,7 @@ const initialState = <A, Message>(source: FormState<A, Message>): ControllerStat
   dirtied: {},
   validating: {},
   refinementPaths: [],
+  verdicts: source.isPosted ? wholeForm : [],
   hasValidated: source.isPosted,
   isValid: source.isValid,
   isPosted: source.isPosted,
@@ -594,6 +677,7 @@ const afterReset = <A, Message>(
     dirtied: {},
     validating: {},
     refinementPaths: [],
+    verdicts: [],
     hasValidated: false,
     isValid: false,
     isPosted: false,
@@ -611,6 +695,7 @@ const afterHydrate = <A, Message>(
   data: from.data,
   settled: from.data,
   errors: { client: Errors.noErrors, server: from.errors },
+  verdicts: from.isPosted ? wholeForm : [],
   hasValidated: from.isPosted,
   isValid: from.isValid,
   isPosted: from.isPosted,
@@ -661,6 +746,7 @@ const afterSubmit = <A, Message>(
     initial: Option.getOrElse(applied.rebaseTo, () => state.initial),
     touched: Option.isSome(applied.rebaseTo) ? {} : state.touched,
     errors: { client: Errors.noErrors, server: update.errors ?? Errors.noErrors },
+    verdicts: wholeForm,
     hasValidated: true,
     message: Option.fromUndefinedOr(update.message),
     isValid,
@@ -785,7 +871,7 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
       });
       if (Option.isSome(messages)) {
         yield* update((s) => ({
-          ...withClientMessages(s, path, messages.value),
+          ...withFieldMessages(s, path, messages.value),
           hasValidated: true,
         }));
       }
@@ -793,7 +879,7 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
       if (Option.isSome(async)) {
         yield* update((s) => ({ ...s, hasValidated: true }));
         yield* runValidator(validatorKey(path, trigger), async.value, (s, issues) =>
-          judged(withClientMessages(s, path, messagesOf(issues))),
+          judged(withFieldMessages(s, path, messagesOf(issues))),
         );
       }
       yield* update(judged);
@@ -812,6 +898,7 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
           judged({
             ...s,
             errors: { ...s.errors, client: schemaErrors(s.data) },
+            verdicts: wholeForm,
             hasValidated: true,
           }),
         );
@@ -837,6 +924,11 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
      * the auto-submit after both.
      */
     const handleChange = Effect.fnUntraced(function* (paths: ReadonlyArray<FormPath>) {
+      yield* update((before) =>
+        Arr.reduce(paths, before, (next, path) =>
+          withVerdict(next, { path, isDeep: true, isJudged: false }),
+        ),
+      );
       const s = yield* current;
       const validates =
         mode.validation === "onChange" &&
@@ -885,6 +977,7 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
         Touched: ({ path, touched }) =>
           update((s) => ({ ...s, touched: { ...s.touched, [Path.toString(path)]: touched } })),
         Validated: () => validateNow(),
+        Refused: () => update((s) => ({ ...s, isPosted: true })),
         Reset: ({ values }) =>
           interrupt(FiberMap.clear(validators)).pipe(
             Effect.andThen(interrupt(FiberMap.remove(scheduled, VALIDATION_KEY))),
@@ -894,7 +987,13 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
           update((s) =>
             Option.match(s.lastSubmitted, {
               onNone: () => s,
-              onSome: (data) => ({ ...s, data, settled: data, errors: Errors.emptySourced }),
+              onSome: (data) => ({
+                ...s,
+                data,
+                settled: data,
+                errors: Errors.emptySourced,
+                verdicts: [],
+              }),
             }),
           ),
         Hydrated: ({ state: from }) => update((s) => afterHydrate(s, from)),

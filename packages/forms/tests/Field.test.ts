@@ -10,6 +10,7 @@ import {
   makeArrayField,
   makeField,
   schemaAt,
+  titleAt,
 } from "../src/Field.ts";
 
 describe("Field constructors and guards", () => {
@@ -99,5 +100,38 @@ describe("Field.schemaAt / defaultItemAt", () => {
       authors: Schema.NullOr(Schema.Array(Author)),
     });
     expect(defaultItemAt(WithNullableAuthors, ["authors"])).toEqual({ name: "", emails: [] });
+  });
+});
+
+describe("Field.titleAt", () => {
+  const Titled = Schema.String.annotate({ title: "Type" });
+  const Form = Schema.Struct({
+    typed: Titled,
+    keyed: Titled.pipe(Schema.annotateKey({ title: "Key" })),
+    checked: Schema.String.check(Schema.isMinLength(2)).annotate({ title: "Checked" }),
+    optional: Schema.optional(Schema.NullOr(Titled)),
+    choice: Schema.Union([Schema.Literal("a").annotate({ title: "A" }), Schema.Literal("b")]),
+    author: Schema.optional(Schema.Struct({ name: Titled })).annotate({ title: "Author" }),
+    tags: Schema.Array(Titled),
+    plain: Schema.String,
+  });
+
+  it.each([
+    [["typed"], "Type"],
+    [["keyed"], "Key"],
+    [["checked"], "Checked"],
+    [["optional"], "Type"],
+    [["author"], "Author"],
+    [["author", "name"], "Type"],
+    [["tags", 3], "Type"],
+  ])("reads the title at %j", (path, title) => {
+    expect(titleAt(Form, path)).toEqual(Option.some(title));
+  });
+
+  it("finds none on an untitled field, a choice's option or an unknown path", () => {
+    expect(titleAt(Form, ["plain"])).toEqual(Option.none());
+    expect(titleAt(Form, ["choice"])).toEqual(Option.none());
+    expect(titleAt(Form, ["tags"])).toEqual(Option.none());
+    expect(titleAt(Form, ["missing"])).toEqual(Option.none());
   });
 });
