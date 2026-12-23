@@ -461,3 +461,75 @@ describe("Controller: refuse", () => {
     }),
   );
 });
+
+describe("Controller: what an input finds wrong with its text", () => {
+  const Person = Schema.Struct({ age: Schema.optional(Schema.Finite), size: Schema.Finite });
+  type Person = typeof Person.Type;
+  const person = Focus.root<Person>();
+  const size = person.key("size");
+  const issue = { message: "Enter a number", isUnreadable: true };
+  const makePerson = Controller.make<Person, string>(
+    State.make<Person, string>({ size: Number.NaN }),
+    {
+      schema: Person,
+    },
+  );
+  const messagesAt = (state: Controller.ControllerState<Person, string>, path: FormPath) =>
+    Option.getOrElse(Errors.getError(state.errors.client, path), () => []);
+
+  it.effect("replaces the validators' message for the blank, until the input can be read", () =>
+    Effect.gen(function* () {
+      const form = yield* makePerson;
+      yield* form.dispatch(Controller.reportInput(size.path, Option.some(issue)));
+      yield* form.dispatch(Controller.validate);
+      assert.deepStrictEqual(messagesAt(yield* get(form), ["size"]), ["Enter a number"]);
+      assert.isFalse((yield* get(form)).isValid);
+      yield* form.dispatch(Controller.refuse);
+      yield* form.dispatch(Controller.reportInput(size.path, Option.none()));
+      const [message] = messagesAt(yield* get(form), ["size"]);
+      assert.isDefined(message);
+      assert.notStrictEqual(message, "Enter a number");
+      yield* form.dispatch(Controller.set(size, 4));
+      assert.isTrue((yield* get(form)).isValid);
+    }),
+  );
+
+  it.effect("makes a blank optional field invalid", () =>
+    Effect.gen(function* () {
+      const form = yield* makePerson;
+      yield* form.dispatch(Controller.set(size, 4));
+      yield* form.dispatch(Controller.reportInput(["age"], Option.some(issue)));
+      yield* form.dispatch(Controller.validate);
+      assert.isFalse((yield* get(form)).isValid);
+      yield* form.dispatch(Controller.reset());
+      yield* form.dispatch(Controller.set(size, 4));
+      yield* form.dispatch(Controller.validate);
+      assert.isTrue((yield* get(form)).isValid);
+    }),
+  );
+
+  it.effect("yields to the validators about text it can read", () =>
+    Effect.gen(function* () {
+      const form = yield* Controller.make(seed, { schema: Post });
+      const mismatch = { message: "Not an email", isUnreadable: false };
+      yield* form.dispatch(Controller.reportInput(title.path, Option.some(mismatch)));
+      yield* form.dispatch(Controller.validate);
+      assert.notDeepEqual(clientErrorsAt(yield* get(form), ["title"]), ["Not an email"]);
+      yield* form.dispatch(Controller.set(title, "Hello"));
+      yield* form.dispatch(Controller.validate);
+      assert.deepStrictEqual(clientErrorsAt(yield* get(form), ["title"]), ["Not an email"]);
+    }),
+  );
+
+  it.effect("follows its row when rows move", () =>
+    Effect.gen(function* () {
+      const form = yield* Controller.make(seed, { schema: Post });
+      yield* form.dispatch(Controller.reportInput(["rows", 1, "name"], Option.some(issue)));
+      yield* form.dispatch(Controller.removeItem(rows, 0));
+      yield* form.dispatch(Controller.validate);
+      assert.deepStrictEqual(clientErrorsAt(yield* get(form), ["rows", 0, "name"]), [
+        "Enter a number",
+      ]);
+    }),
+  );
+});

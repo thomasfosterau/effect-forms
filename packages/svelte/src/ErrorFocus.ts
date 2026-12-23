@@ -10,6 +10,7 @@ import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as P from "effect/Predicate";
+import { isControl } from "./Validity.ts";
 
 /** Where focus goes when a submission fails: the first invalid field, the error summary, or nowhere. */
 export type FocusOnError = "first-invalid" | "summary" | false;
@@ -95,4 +96,6 @@ export const moveTo = ({ element, block }: Destination, { focus, scroll }: Movem
   if (scroll === false) return;
   const behavior = scroll === "smooth" && prefersReducedMotion(element) ? "auto" : scroll;
   element.scrollIntoView({ behavior, block });
+  // An error put on the input itself is the browser's to show.
+  if (focus && isControl(element) && element.validity.customError) element.reportValidity();
 };

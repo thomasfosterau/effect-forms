@@ -1,7 +1,7 @@
 /**
- * Native input attributes (`required`, `minlength`, `pattern`, …) derived from
- * a schema's optionality and the `representation` annotations of Effect's
- * built-in checks. A check with no recognised representation contributes
+ * Native input attributes (`type`, `required`, `minlength`, `pattern`, …)
+ * derived from a schema's leaf types, its optionality and the `representation`
+ * annotations of Effect's built-in checks. A check with no recognised representation contributes
  * nothing; `overrides` covers what the walk cannot infer.
  *
  * @module effect-forms/Constraints
@@ -17,15 +17,70 @@ import * as SchemaAST from "effect/SchemaAST";
 import type * as SchemaRepresentation from "effect/SchemaRepresentation";
 import type { FormPath } from "./Issues.ts";
 
-/** Native validation attributes for a single input. */
+/** The `type`s {@link constraintsFromSchema} derives, or takes from a `formInput` annotation. */
+export type InputType = typeof InputType.Type;
+const InputType = Schema.Literals([
+  "text",
+  "email",
+  "url",
+  "tel",
+  "password",
+  "number",
+  "range",
+  "date",
+  "datetime-local",
+  "time",
+  "month",
+  "week",
+  "color",
+  "file",
+  "checkbox",
+]);
+
+/**
+ * The `formInput` annotation: attributes for a field's input that replace the
+ * derived ones, for where the inference is wrong or has nothing to go on.
+ *
+ * @example
+ * ```ts
+ * import * as Schema from "effect/Schema"
+ * import { Constraints } from "@thomasfosterau/effect-forms"
+ *
+ * const Shift = Schema.Struct({
+ *   starts: Schema.String.annotate({
+ *     formInput: { type: "time" } satisfies Constraints.FormInput,
+ *   }),
+ * })
+ * console.log(Constraints.constraintsFromSchema(Shift)) // { starts: { type: "time", required: true } }
+ * ```
+ */
+export interface FormInput {
+  readonly type?: InputType;
+  readonly multiple?: boolean;
+  readonly accept?: string;
+}
+const FormInput = Schema.Struct({
+  type: Schema.optionalKey(InputType),
+  multiple: Schema.optionalKey(Schema.Boolean),
+  accept: Schema.optionalKey(Schema.String),
+});
+
+/** Native attributes for a single input. */
 export interface InputConstraint {
+  /** The input's `type`; absent where the schema suggests none (a plain string). */
+  readonly type?: InputType;
+  /** Whether one control holds the whole list: a file input, or a `<select>` over literals. */
+  readonly multiple?: boolean;
+  /** The file types a file input offers. */
+  readonly accept?: string;
   readonly required?: boolean;
   readonly min?: number | string;
   readonly max?: number | string;
   readonly minlength?: number;
   readonly maxlength?: number;
   readonly pattern?: string;
-  readonly step?: number;
+  /** `"any"` on a number the schema doesn't limit: HTML's own default is `1`. */
+  readonly step?: number | "any";
 }
 
 /** A nested tree of {@link InputConstraint}s mirroring the schema's shape. */
@@ -33,17 +88,18 @@ export interface InputConstraints {
   readonly [key: string]: InputConstraint | InputConstraints | undefined;
 }
 
-/** Whether a node in an {@link InputConstraints} tree is a leaf ({@link InputConstraint}) rather than a branch. */
+/**
+ * Whether a node in an {@link InputConstraints} tree is a leaf ({@link
+ * InputConstraint}) rather than a branch: a leaf holds attribute values, a
+ * branch only further nodes (one of which may be a field named `type`).
+ */
 export const isLeafConstraint = (
   value: InputConstraint | InputConstraints,
 ): value is InputConstraint =>
-  "required" in value ||
-  "min" in value ||
-  "max" in value ||
-  "minlength" in value ||
-  "maxlength" in value ||
-  "pattern" in value ||
-  "step" in value;
+  Arr.some(
+    R.values<string, unknown>({ ...value }),
+    (member) => P.isNotUndefined(member) && !P.isObject(member),
+  );
 
 /** Whether a property's type AST is optional (so the field is not required). */
 const isOptional = (type: SchemaAST.AST): boolean => type.context?.isOptional === true;
@@ -308,6 +364,74 @@ const stepFor = (
     Option.match(min, { onNone: () => true, onSome: (m) => Num.remainder(m, step) === 0 }),
   );
 
+/** The input `type` for a value the schema or one of its checks gives a `format`. */
+const formatTypes: R.ReadonlyRecord<string, InputType> = {
+  email: "email",
+  uri: "url",
+  url: "url",
+  date: "date",
+  time: "time",
+};
+
+/** The input `type` for a value declared as one of Effect's own classes, by its `representation` id. */
+const declarationTypes: R.ReadonlyRecord<string, InputType> = {
+  "effect/schema/File": "file",
+  "effect/schema/Date": "date",
+  "effect/schema/DateTimeUtc": "datetime-local",
+  "effect/schema/URL": "url",
+};
+
+/** Whether a literal, or every member of a union, is one (an enumeration, for a `<select>`). */
+const isEnumeration = (ast: SchemaAST.AST): boolean =>
+  SchemaAST.isUnion(ast) ? Arr.every(ast.types, isEnumeration) : SchemaAST.isLiteral(ast);
+
+/**
+ * The `type` for the leaf `ast`, by what it decodes to and what the input
+ * would hold: a number the form holds as a number or as text, a boolean it
+ * holds as one, or a class an input has a control for, held as text (or as
+ * itself, for a file).
+ */
+const typeOf = (
+  ast: SchemaAST.AST,
+  filters: ReadonlyArray<SchemaAST.Filter<never>>,
+): Option.Option<InputType> => {
+  const encoded = SchemaAST.toEncoded(ast);
+  const isText = SchemaAST.isString(encoded);
+  if (SchemaAST.isNumber(ast)) {
+    return isText || SchemaAST.isNumber(encoded) ? Option.some("number") : Option.none();
+  }
+  const isFlag =
+    SchemaAST.isBoolean(encoded) || (SchemaAST.isLiteral(encoded) && P.isBoolean(encoded.literal));
+  if (isFlag) return Option.some("checkbox");
+  if (SchemaAST.isDeclaration(ast)) {
+    const representation = ast.annotations?.["representation"];
+    const id = P.hasProperty(representation, "id") ? representation.id : undefined;
+    return Option.filter(
+      P.isString(id) ? R.get(declarationTypes, id) : Option.none(),
+      (type) => isText || type === "file",
+    );
+  }
+  const formats = [
+    SchemaAST.resolve(ast)?.format,
+    ...Arr.map(filters, (f) => f.annotations?.format),
+  ];
+  return Arr.findFirst(Arr.filter(formats, P.isString), (format) =>
+    R.get(formatTypes, format),
+  ).pipe(Option.filter(() => isText));
+};
+
+/** The `formInput` annotation of a field: on its key, its type, or the type an optional wraps. */
+const formInputOf = (outer: SchemaAST.AST, inner: SchemaAST.AST): FormInput => {
+  const annotations = [
+    outer.context?.annotations,
+    SchemaAST.resolve(outer),
+    SchemaAST.resolve(inner),
+  ];
+  return Arr.findFirst(annotations, (found) =>
+    Schema.decodeUnknownOption(FormInput)(found?.["formInput"]),
+  ).pipe(Option.getOrElse((): FormInput => ({})));
+};
+
 /** `{ [key]: value }` when `value` is present, else `{}`, for spreading into a leaf. */
 const present = <A>(value: Option.Option<A>, field: (a: A) => InputConstraint): InputConstraint =>
   Option.match(value, { onNone: () => ({}), onSome: field });
@@ -333,6 +457,10 @@ function constraintFromChecks(outer: SchemaAST.AST, inner: SchemaAST.AST): Input
     return representation === undefined ? [] : [representation];
   });
 
+  const input = {
+    ...present(typeOf(inner, filters), (type) => ({ type })),
+    ...formInputOf(outer, inner),
+  };
   const settled = Arr.reduce(representations, unsettled, (out, representation) =>
     Option.match(applyPayloadPatch(representation), {
       onNone: () => out,
@@ -342,13 +470,17 @@ function constraintFromChecks(outer: SchemaAST.AST, inner: SchemaAST.AST): Input
   const integer = Arr.some(representations, isIntCheck);
   const min = tighterMin(settled.minimum, inclusiveFrom(settled.exclusiveMinimum, integer, 1));
   const max = tighterMax(settled.maximum, inclusiveFrom(settled.exclusiveMaximum, integer, -1));
+  const step = Option.orElse(stepFor(settled.divisor, integer, min), () =>
+    input.type === "number" ? Option.some("any" as const) : Option.none(),
+  );
   return {
+    ...input,
     ...present(min, (value) => ({ min: value })),
     ...present(max, (value) => ({ max: value })),
     ...present(settled.minlength, (minlength) => ({ minlength })),
     ...present(settled.maxlength, (maxlength) => ({ maxlength })),
     ...present(settled.pattern, (pattern) => ({ pattern })),
-    ...present(stepFor(settled.divisor, integer, min), (step) => ({ step })),
+    ...present(step, (value) => ({ step: value })),
   };
 }
 
@@ -370,6 +502,27 @@ function homogeneousItem(ast: SchemaAST.Arrays): Option.Option<SchemaAST.AST> {
   });
 }
 
+/** Whether an array schema rejects the empty list. */
+const isNonEmptyList = (ast: SchemaAST.Arrays): boolean =>
+  Arr.isReadonlyArrayNonEmpty(ast.elements) ||
+  Arr.some(flattenChecks(ast.checks), (filter) =>
+    Option.match(Option.fromUndefinedOr(filter.annotations?.representation), {
+      onNone: () => false,
+      onSome: (representation) =>
+        Option.exists(applyPayloadPatch(representation), (patch) => (patch.minlength ?? 0) > 0),
+    }),
+  );
+
+/**
+ * The constraint for a list one control holds: an item's attributes with
+ * `multiple`, `required` only where the list can't be empty.
+ */
+const multipleOf = (
+  list: SchemaAST.Arrays,
+  required: boolean,
+  item: InputConstraint,
+): InputConstraint => ({ ...item, multiple: true, required: required && isNonEmptyList(list) });
+
 /**
  * Derive the constraint (or nested tree) for one property/item type: a
  * struct descends into its properties, a homogeneous array descends into its
@@ -389,14 +542,25 @@ function constraintsForType(type: SchemaAST.AST): InputConstraint | InputConstra
     return Option.match(homogeneousItem(inner), {
       onNone: (): InputConstraint => ({ required }),
       onSome: (item) => {
-        const itemConstraints = constraintsForType(item);
-        return isLeafConstraint(itemConstraints)
-          ? { ...itemConstraints, required: required && itemConstraints.required !== false }
-          : itemConstraints;
+        const derived = constraintsForType(item);
+        if (!isLeafConstraint(derived)) return derived;
+        const itemConstraints = { ...derived, ...formInputOf(type, inner) };
+        const isMultiple =
+          itemConstraints.multiple ??
+          (itemConstraints.type === "file" || isEnumeration(unwrapOptional(item)));
+        return isMultiple
+          ? multipleOf(inner, required, itemConstraints)
+          : { ...itemConstraints, required: required && itemConstraints.required !== false };
       },
     });
   }
-  return { required, ...constraintFromChecks(type, inner) };
+  const constraint = constraintFromChecks(type, inner);
+  // `required` on a checkbox means "must be ticked", which only a literal `true` says.
+  const isRequired =
+    constraint.type === "checkbox"
+      ? required && SchemaAST.isLiteral(inner) && inner.literal === true
+      : required;
+  return { ...constraint, required: isRequired };
 }
 
 /** Build the constraint tree for one object AST node. */

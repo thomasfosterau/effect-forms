@@ -30,14 +30,14 @@ A focus also carries its path, so the input's `name` attribute (`author.name`, `
 
 `field.value` has the field's own type, read and written through the focus's optic, so no cast is involved. `field` takes a focus that always finds its value (a lens). For an array item, add a fallback with `.orElse(…)` as above.
 
-## `field.attrs(type)`
+## `field.attrs(type?)`
 
 `attrs` returns the attributes to spread onto the field's input:
 
 | Attribute          | Value                                                                                     |
 | ------------------ | ----------------------------------------------------------------------------------------- |
 | `id`               | The form's `id` and the field's path: `signup-author.name`. Also `field.id`.              |
-| `name`, `type`     | `field.name`, and the type you pass. Leave it out for a `<select>` or `<textarea>`.       |
+| `name`, `type`     | `field.name`, and the type you pass, or else the one [derived from the schema](../forms/constraints.md#input-types). |
 | `aria-invalid`     | `"true"` while the field has `visibleErrors`, so an untouched field isn't called invalid. |
 | `aria-describedby` | `field.errorsId`: put it on the element that lists the messages.                          |
 | `required`, …      | The native [constraints](../forms/constraints.md).                                        |
@@ -46,7 +46,7 @@ A focus also carries its path, so the input's `name` attribute (`author.name`, `
 The ids depend only on the form's `id` and the path, so the server's HTML and the browser agree on them. Give each form on a page its own `id`.
 
 - **An attribute of your own** goes after the spread, where it wins. To add a hint, name both elements: `aria-describedby="name-hint {name.errorsId}"`.
-- **A checkbox** needs a literal `type="checkbox"` as well, for Svelte's `bind:checked`. It gets no constraints, because `required` on a checkbox means "must be ticked".
+- **A checkbox** needs a literal `type="checkbox"` as well, for Svelte's `bind:checked`. It is `required` only when the schema is `Literal(true)`, because `required` on a checkbox means "must be ticked".
 - **A radio group**'s options share one field, so give each its own `id` after the spread, and put `field.id` on the `<fieldset>`.
 
 `field.meta` exposes TanStack-style field state:
@@ -114,5 +114,38 @@ const form = createForm(data.form, {
 This runs after the server answers with errors, and after `onSubmit` cancels a form that `validate()` found invalid. Such a form counts as posted (`isPosted`), so its errors show. It never runs for an auto-submit, which would take focus from the field being typed in. If you report errors with `setServerState`, call `form.focusErrors(formElement)` afterwards; `/kit`'s `enhanceForm` does.
 
 A sticky header can cover the summary: set `scroll-margin-top` on it.
+
+## The browser's own validation
+
+A browser finds some problems the store can't. `12e` in a number input reads as empty, so the schema would call it missing. Attach `form.validity()` to tie the two together:
+
+```svelte
+<form {...form.props} {@attach form.validity()}>
+  <input {...age.attrs()} type="number" bind:value={age.value} />
+</form>
+```
+
+`validity({ report })` takes:
+
+- `"store"`: text an input can't read, and an email, URL or step the browser rejects, become the field's own client errors. They show through `visibleErrors` like any other.
+- `"native"`: each field's first visible error goes on its input through `setCustomValidity`, so the browser shows it in its bubble and `:invalid` matches. The messages never block a submit button.
+- `"both"`: the default.
+
+It covers the inputs with a field's `name`. For one input, attach the field: `<input {...age.attrs()} {@attach age.validity} />`.
+
+The browser's bubble needs a form without `novalidate`. With `novalidate`, the attachment still reports what it finds to the store.
+
+The messages are English. Replace them with a string, or a function of the input:
+
+```ts
+const form = createForm(data.form, {
+  schema: Signup,
+  validityMessages: {
+    badInput: "Saisissez un nombre",
+    typeMismatch: (input) => (input.type === "email" ? "Adresse invalide" : "URL invalide"),
+    stepMismatch: "Valeur non autorisée",
+  },
+});
+```
 
 See [The store](store.md) for the rest of the store API and [Validation](validation.md) for modes and per-field validators.

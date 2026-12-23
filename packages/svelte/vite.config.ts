@@ -45,7 +45,13 @@ export default defineConfig(({ mode }) => ({
   // `unbundle` keeps `FormStore.svelte.ts` as `.svelte.js` in `dist/`, so the
   // consumer's Svelte compiler processes its runes.
   pack: {
-    entry: ["src/*.ts", "src/kit/*.ts", "!src/DetachedData.svelte.ts", "!src/ErrorFocus.ts"],
+    entry: [
+      "src/*.ts",
+      "src/kit/*.ts",
+      "!src/DetachedData.svelte.ts",
+      "!src/ErrorFocus.ts",
+      "!src/Validity.ts",
+    ],
     // SvelteKit's virtual modules resolve only inside the consumer's
     // SvelteKit build; they are never bundled or resolved here.
     deps: {
