@@ -114,20 +114,15 @@ const parseInput =
       ? formDataToObject(input, schema)
       : input;
 
-/**
- * The defect {@link Form.validate} dies with when a `Request`'s body can't be
- * read as a form (e.g. a JSON body, or a wrong content-type).
- *
- * `validate` never fails, and an unreadable body is not a validation failure
- * but a caller bug, so it dies; `cause` is the platform's original rejection
- * (from `request.formData()`).
- */
-export class UnreadableBody extends Schema.TaggedError<
+export {
+  /**
+   * The defect {@link Form.validate} dies with when a `Request`'s body can't be
+   * read as a form: `validate` never fails, and an unreadable body is not a
+   * validation failure but a caller bug. Read the body with
+   * `FormData.requestToObject` first to handle it as a typed failure.
+   */
   UnreadableBody,
-  { readonly brand: unique symbol }
->()("UnreadableBody", {
-  cause: Schema.Defect(),
-}) {}
+} from "./FormData.ts";
 
 /** The submission as a structured object, or `None` for no submission. */
 const toStructured = <Encoded>(
@@ -136,10 +131,7 @@ const toStructured = <Encoded>(
 ): Effect.Effect<Option.Option<FormBodyRecord | Encoded>> => {
   if (input === undefined) return Effect.succeedNone;
   if (input instanceof Request) {
-    return Effect.tryPromise({
-      try: () => requestToObject(input, schema),
-      catch: (cause) => new UnreadableBody({ cause }),
-    }).pipe(Effect.asSome, Effect.orDie);
+    return requestToObject(input, schema).pipe(Effect.asSome, Effect.orDie);
   }
   if (input instanceof FormData || input instanceof URLSearchParams) {
     return Effect.succeedSome(formDataToObject(input, schema));
@@ -247,6 +239,7 @@ function bind<S extends Schema.Top, Message, Blank>(
             ),
         }),
       ),
+      Effect.withSpan("effect-forms/Form.validate", { attributes: { "form.id": id } }),
     );
 
   return { schema, id, constraints, empty, parse, validate };
@@ -366,6 +359,7 @@ export function fromBuilder<F extends Schema.Struct.Fields, RefineR, Message = u
           },
         }),
       ),
+      Effect.withSpan("effect-forms/Form.validate", { attributes: { "form.id": base.id } }),
     );
 
   return { ...base, validate };

@@ -224,6 +224,7 @@ export function runAsyncRefinements<F extends Schema.Struct.Fields, RefineR>(
     onNonEmpty: (refinements) =>
       Effect.forEach(refinements, (fn) => fn(values), { concurrency: "unbounded" }).pipe(
         Effect.map((outputs) => Arr.flatMap(outputs, issuesFromFilterOutput)),
+        Effect.withSpan("effect-forms/FormBuilder.runAsyncRefinements"),
       ),
   });
 }

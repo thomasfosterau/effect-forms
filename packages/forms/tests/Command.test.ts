@@ -1,8 +1,10 @@
 import { assert, describe, expect, it } from "vite-plus/test";
 import * as Arr from "effect/Array";
+import { flow } from "effect/Function";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type { ServiceFreeSchema } from "../src/Validate.ts";
 import {
@@ -11,11 +13,21 @@ import {
   type FieldPlan,
   formInputFields,
   type FormInputField,
+  type InvalidFieldPayload,
+  InvalidJsonRowsError,
+  InvalidStructuredJsonError,
   jsonRowsFromField,
   plan,
   updateAdapter,
 } from "../src/Command.ts";
 import * as TriState from "@thomasfosterau/effect-ext/TriState";
+
+/** The payload of an adapter whose every field can be read. */
+const payloadOf = Result.getOrElse((error: InvalidFieldPayload) => assert.fail(error.message));
+const createPayload = (...args: Parameters<typeof createAdapter>) =>
+  flow(createAdapter(...args), payloadOf);
+const updatePayload = (...args: Parameters<typeof updateAdapter>) =>
+  flow(updateAdapter(...args), payloadOf);
 
 // Synthetic command pair exercising every field kind and both tri-state
 // shapes — mirrors the host app's flat Create*/Update* structs (required
@@ -152,9 +164,9 @@ describe("Command.plan", () => {
   });
 
   it("passes required create ids through raw and never trims id fields", () => {
-    const adaptCreate = createAdapter(thing);
+    const adaptCreate = createPayload(thing);
     expect(adaptCreate({ title: "T", parentId: " p1 " }).parentId).toBe(" p1 ");
-    const adaptUpdate = updateAdapter(thing);
+    const adaptUpdate = updatePayload(thing);
     expect(adaptUpdate({ id: "u1", parentId: " p1 " }).parentId).toBe(" p1 ");
   });
 
@@ -293,7 +305,7 @@ describe("Command.plan — OptionFrom* fields", () => {
   });
 
   it("decodes a filled create payload to Some", () => {
-    const decoded = Schema.decodeSync(CreateEntry)(createAdapter(entry)(filled));
+    const decoded = Schema.decodeSync(CreateEntry)(createPayload(entry)(filled));
     expect(Option.map(decoded.startedAt ?? Option.none(), isoString)).toEqual(
       Option.some("2024-01-02T00:00:00.000Z"),
     );
@@ -303,7 +315,7 @@ describe("Command.plan — OptionFrom* fields", () => {
 
   it("decodes a blank create payload to absent fields", () => {
     const blank = { startedAt: "", content: "", certainty: "" };
-    const payload = createAdapter(entry)(blank);
+    const payload = createPayload(entry)(blank);
     // Carry-forward fields are left out of the payload entirely.
     expect(payload).toStrictEqual({});
     const decoded = Schema.decodeSync(CreateEntry)(payload);
@@ -313,14 +325,14 @@ describe("Command.plan — OptionFrom* fields", () => {
 
   it("decodes a blank update payload to None (clear)", () => {
     const blank = { id, startedAt: "", content: "", certainty: "" };
-    const decoded = Schema.decodeUnknownSync(UpdateEntry)(updateAdapter(entry)(blank));
+    const decoded = Schema.decodeUnknownSync(UpdateEntry)(updatePayload(entry)(blank));
     expect(decoded.startedAt).toEqual(Option.none());
     expect(decoded.content).toEqual(Option.none());
     expect(decoded.certainty).toEqual(Option.none());
   });
 
   it("decodes a filled update payload to Some", () => {
-    const decoded = Schema.decodeUnknownSync(UpdateEntry)(updateAdapter(entry)({ id, ...filled }));
+    const decoded = Schema.decodeUnknownSync(UpdateEntry)(updatePayload(entry)({ id, ...filled }));
     expect(Option.map(decoded.startedAt ?? Option.none(), isoString)).toEqual(
       Option.some("2024-01-02T00:00:00.000Z"),
     );
@@ -385,7 +397,7 @@ describe("Command.formInputFields / blankDefaults", () => {
 });
 
 describe("Command.createAdapter", () => {
-  const adapt = createAdapter(thing);
+  const adapt = createPayload(thing);
 
   it("trims required text, skips blanks, passes required ids through raw", () => {
     expect(
@@ -425,14 +437,14 @@ describe("Command.createAdapter", () => {
   });
 
   it("applies per-field overrides", () => {
-    const withDefault = createAdapter(thing, {
+    const withDefault = createPayload(thing, {
       title: (raw) => TriState.assign(raw?.trim() || "Untitled"),
     });
     expect(withDefault({ title: " ", parentId: "p1" }).title).toBe("Untitled");
   });
 
   it("encodes an override's Clear as null and its CarryForward as an absent key", () => {
-    const adaptWithStates = createAdapter(thing, {
+    const adaptWithStates = createPayload(thing, {
       note: () => TriState.clear,
       count: () => TriState.carryForward,
     });
@@ -443,7 +455,7 @@ describe("Command.createAdapter", () => {
 });
 
 describe("Command.updateAdapter", () => {
-  const adapt = updateAdapter(thing);
+  const adapt = updatePayload(thing);
 
   it("encodes the tri-state: value sets, blank clears clearables, absent skips", () => {
     expect(
@@ -476,8 +488,8 @@ describe("Command.updateAdapter", () => {
 });
 
 describe("Command.createAdapter / updateAdapter — boolean, enum, structured kinds", () => {
-  const create = createAdapter(thing);
-  const update = updateAdapter(thing);
+  const create = createPayload(thing);
+  const update = updatePayload(thing);
 
   it("boolean: create defaults an absent/blank field to false, never skips", () => {
     expect(create({ title: "T", parentId: "p1" }).isPinned).toBe(false);
@@ -513,32 +525,55 @@ describe("Command.createAdapter / updateAdapter — boolean, enum, structured ki
     });
   });
 
-  it("structured: throws a plain Error on malformed JSON — same failure mode as jsonRowsFromField, left to the caller", () => {
-    expect(() => create({ title: "T", parentId: "p1", caption: "not json" })).toThrow(
-      "expected JSON",
+  it("fails on a malformed structured or row-list field", () => {
+    const input = { title: "T", parentId: "p1" };
+    expect(createAdapter(thing)({ ...input, caption: "not json" })).toEqual(
+      Result.fail(
+        new InvalidStructuredJsonError({ message: "Invalid caption payload — expected JSON" }),
+      ),
+    );
+    expect(updateAdapter(thing)({ id: "u1", rows: "{}" })).toEqual(
+      Result.fail(new InvalidJsonRowsError({ message: "Invalid rows payload — expected array" })),
+    );
+  });
+
+  it("takes an override's Result, failing with its failure", () => {
+    const adapt = createAdapter(thing, { note: (raw) => jsonRowsFromField(raw, "people") });
+    const input = { title: "T", parentId: "p1" };
+    expect(Result.map(adapt({ ...input, note: "[]" }), (payload) => payload.note)).toEqual(
+      Result.succeed([]),
+    );
+    expect(adapt({ ...input, note: "{}" })).toEqual(
+      Result.fail(new InvalidJsonRowsError({ message: "Invalid people payload — expected array" })),
     );
   });
 });
 
 describe("Command.jsonRowsFromField", () => {
   it("carries blank forward, assigns an empty array, falls back to index ordering", () => {
-    expect(jsonRowsFromField(undefined, "rows")).toEqual(TriState.carryForward);
-    expect(jsonRowsFromField("  ", "rows")).toEqual(TriState.carryForward);
-    expect(jsonRowsFromField("[]", "rows")).toEqual(TriState.assign([]));
+    expect(jsonRowsFromField(undefined, "rows")).toEqual(Result.succeed(TriState.carryForward));
+    expect(jsonRowsFromField("  ", "rows")).toEqual(Result.succeed(TriState.carryForward));
+    expect(jsonRowsFromField("[]", "rows")).toEqual(Result.succeed(TriState.assign([])));
     expect(
       jsonRowsFromField('[{"agentId":"a","orderingPosition":4},{"agentId":"b"}]', "rows"),
     ).toEqual(
-      TriState.assign([
-        { id: undefined, agentId: "a", creditedName: undefined, orderingPosition: 4 },
-        { id: undefined, agentId: "b", creditedName: undefined, orderingPosition: 1 },
-      ]),
+      Result.succeed(
+        TriState.assign([
+          { id: undefined, agentId: "a", creditedName: undefined, orderingPosition: 4 },
+          { id: undefined, agentId: "b", creditedName: undefined, orderingPosition: 1 },
+        ]),
+      ),
     );
   });
 
-  it("throws plain errors on malformed payloads", () => {
-    expect(() => jsonRowsFromField("{not json", "rows")).toThrow("expected JSON array");
-    expect(() => jsonRowsFromField("{}", "rows")).toThrow("expected array");
-    expect(() => jsonRowsFromField("[1]", "rows")).toThrow("entry at index 0");
-    expect(() => jsonRowsFromField('[{"creditedName":"x"}]', "rows")).toThrow("missing agentId");
+  it.each([
+    ["{not json", "Invalid rows payload — expected JSON array"],
+    ["{}", "Invalid rows payload — expected array"],
+    ["[1]", "Invalid rows entry at index 0"],
+    ['[{"agentId":"a"},{"creditedName":"x"}]', "rows entry at index 1 missing agentId"],
+  ])("fails on the malformed payload %s", (raw, message) => {
+    expect(jsonRowsFromField(raw, "rows")).toEqual(
+      Result.fail(new InvalidJsonRowsError({ message })),
+    );
   });
 });
