@@ -125,9 +125,9 @@ describe("constraintsFromSchema", () => {
       between: Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: 5 })),
     });
     expect(constraintsFromSchema(schema)).toEqual({
-      exclusive: { required: true },
-      inclusive: { required: true, min: 0, max: 10 },
-      between: { required: true, min: 1, max: 5 },
+      exclusive: { type: "number", required: true, step: "any" },
+      inclusive: { type: "number", required: true, min: 0, max: 10, step: "any" },
+      between: { type: "number", required: true, min: 1, max: 5, step: "any" },
     });
   });
 
@@ -138,13 +138,13 @@ describe("constraintsFromSchema", () => {
       both: Schema.Int.check(Schema.isGreaterThan(3), Schema.isGreaterThanOrEqualTo(2)),
     });
     expect(constraintsFromSchema(schema)).toEqual({
-      positive: { required: true, min: 1, max: 9, step: 1 },
-      fractional: { required: true, step: 1 },
-      both: { required: true, min: 4, step: 1 },
+      positive: { type: "number", required: true, min: 1, max: 9, step: 1 },
+      fractional: { type: "number", required: true, step: 1 },
+      both: { type: "number", required: true, min: 4, step: 1 },
     });
   });
 
-  it("emits step only when min is on it, since min is HTML's step base", () => {
+  it("emits a step only when min is on it, since min is HTML's step base, else any", () => {
     const schema = Schema.Struct({
       offBase: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(1), Schema.isMultipleOf(5)),
       onBase: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(10), Schema.isMultipleOf(5)),
@@ -152,10 +152,10 @@ describe("constraintsFromSchema", () => {
       fractionalMin: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0.5)),
     });
     expect(constraintsFromSchema(schema)).toEqual({
-      offBase: { required: true, min: 1 },
-      onBase: { required: true, min: 10, step: 5 },
-      intOffBase: { required: true, min: 1, step: 1 },
-      fractionalMin: { required: true, min: 0.5 },
+      offBase: { type: "number", required: true, min: 1, step: "any" },
+      onBase: { type: "number", required: true, min: 10, step: 5 },
+      intOffBase: { type: "number", required: true, min: 1, step: 1 },
+      fractionalMin: { type: "number", required: true, min: 0.5, step: "any" },
     });
   });
 
@@ -166,9 +166,9 @@ describe("constraintsFromSchema", () => {
       both: Schema.Finite.check(Schema.isMultipleOf(5), Schema.isInt()),
     });
     expect(constraintsFromSchema(schema)).toEqual({
-      multiple: { required: true, step: 5 },
-      integer: { required: true, step: 1 },
-      both: { required: true, step: 5 },
+      multiple: { type: "number", required: true, step: 5 },
+      integer: { type: "number", required: true, step: 1 },
+      both: { type: "number", required: true, step: 5 },
     });
   });
 
@@ -238,6 +238,91 @@ describe("constraintsFromSchema", () => {
     expect(constraintsFromSchema(schema, { name: { maxlength: 10 } })).toEqual({
       name: { required: true, minlength: 2, maxlength: 10 },
     });
+  });
+});
+
+/** The constraint of a field with this schema. */
+const typed = (field: Schema.Top) => {
+  const { field: constraint } = constraintsFromSchema(Schema.Struct({ field }));
+  return constraint;
+};
+
+describe("constraintsFromSchema: the input's type", () => {
+  it.each([
+    ["a number", Schema.Finite, "number"],
+    ["a number the form holds as text", Schema.FiniteFromString, "number"],
+    ["an optional number", Schema.optional(Schema.NullOr(Schema.Int)), "number"],
+    ["a date held as text", Schema.DateFromString, "date"],
+    ["a UTC date-time held as text", Schema.DateTimeUtcFromString, "datetime-local"],
+    ["a URL held as text", Schema.URLFromString, "url"],
+    ["a file", Schema.File, "file"],
+    ["a boolean", Schema.Boolean, "checkbox"],
+    [
+      "a pattern annotated as an email",
+      Schema.String.check(Schema.isPattern(/@/, { format: "email" })),
+      "email",
+    ],
+    ["a string annotated as a time", Schema.String.annotate({ format: "time" }), "time"],
+  ])("is derived for %s", (_, field, type) => {
+    expect(typed(field)).toHaveProperty("type", type);
+  });
+
+  it.each([
+    ["plain text", Schema.String],
+    ["a date the form can't hold as text", Schema.DateTimeUtcFromMillis],
+    ["a Date object", Schema.Date],
+    ["a format no input has", Schema.String.annotate({ format: "uuid" })],
+  ])("is left out for %s", (_, field) => {
+    expect(typed(field)).not.toHaveProperty("type");
+  });
+
+  it("requires a box to be ticked only for a literal true", () => {
+    expect(typed(Schema.Boolean)).toEqual({ type: "checkbox", required: false });
+    expect(typed(Schema.Literal(true))).toEqual({ type: "checkbox", required: true });
+  });
+
+  it("marks a list one control holds as multiple, required only when it can't be empty", () => {
+    const Colour = Schema.Literals(["red", "blue"]);
+    expect(typed(Schema.Array(Colour))).toEqual({ multiple: true, required: false });
+    expect(typed(Schema.NonEmptyArray(Colour))).toEqual({ multiple: true, required: true });
+    expect(typed(Schema.Array(Schema.File).check(Schema.isMinLength(1)))).toEqual({
+      type: "file",
+      multiple: true,
+      required: true,
+    });
+    expect(typed(Schema.Array(Schema.String))).toEqual({ required: true });
+  });
+
+  it("takes a formInput annotation over what it derives", () => {
+    expect(typed(Schema.Finite.annotate({ formInput: { type: "text" } }))).toEqual({
+      type: "text",
+      required: true,
+    });
+    expect(typed(Schema.optional(Schema.String.annotate({ formInput: { type: "time" } })))).toEqual(
+      {
+        type: "time",
+        required: false,
+      },
+    );
+    expect(
+      typed(
+        Schema.File.pipe(Schema.annotateKey({ formInput: { type: "file", accept: "image/*" } })),
+      ),
+    ).toEqual({ type: "file", accept: "image/*", required: true });
+  });
+
+  it("ignores a formInput annotation it can't read", () => {
+    expect(typed(Schema.String.annotate({ formInput: { type: "slider" } }))).toEqual({
+      required: true,
+    });
+  });
+
+  it("tells a field named after an attribute from the attribute", () => {
+    const constraints = constraintsFromSchema(
+      Schema.Struct({ asset: Schema.Struct({ type: Schema.String, min: Schema.Finite }) }),
+    );
+    expect(constraintAt(constraints, ["asset", "type"])).toEqual({ required: true });
+    expect(constraintAt(constraints, ["asset"])).toEqual({});
   });
 });
 

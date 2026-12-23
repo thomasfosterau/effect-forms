@@ -28,6 +28,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Errors from "./Errors.ts";
 import type { Focus, HasPath } from "./Focus.ts";
 import * as FormBuilder from "./FormBuilder.ts";
+import * as FormBody from "./FormData.ts";
 import type { FormIssue, FormPath, LeafFormatter } from "./Issues.ts";
 import * as Mode from "./Mode.ts";
 import * as Path from "./Path.ts";
@@ -46,6 +47,18 @@ import {
   type ServiceFreeSchema,
   validateValueSync,
 } from "./Validate.ts";
+
+/** What an input itself finds wrong with the text in it: see {@link reportInput}. */
+export interface InputIssue {
+  readonly message: string;
+  /**
+   * Whether the input withholds the text (`12e` in a number input), so that
+   * the form's data has a blank instead. The message then replaces what the
+   * validators say of the blank; otherwise it shows only where they are
+   * satisfied.
+   */
+  readonly isUnreadable: boolean;
+}
 
 /** Whether a field has been judged as it now stands. */
 export interface Verdict {
@@ -83,6 +96,8 @@ export interface ControllerState<A, Message = unknown> {
    * validatorKey}, or `""` for the whole-form refinements.
    */
   readonly validating: Readonly<Record<string, number>>;
+  /** What the inputs themselves find wrong, keyed by `Path.toString`: see {@link reportInput}. */
+  readonly inputIssues: Readonly<Record<string, InputIssue>>;
   /** Where the last refinements run reported issues, so the next can clear exactly those. */
   readonly refinementPaths: ReadonlyArray<FormPath>;
   /**
@@ -129,11 +144,10 @@ export function refinementsOf<F extends { readonly [key: string]: ServiceFreeSch
   builder: FormBuilder.FormBuilder<F, RefineR>,
 ): Option.Option<FormRefinements<RefineR>> {
   if (Arr.isReadonlyArrayEmpty(FormBuilder.asyncRefinements(builder))) return Option.none();
-  const decode = SchemaParser.decodeUnknownEffect(FormBuilder.buildSchema(builder), {
-    errors: "all",
-  });
+  const schema = FormBuilder.buildSchema(builder);
+  const decode = SchemaParser.decodeUnknownEffect(schema, { errors: "all" });
   return Option.some((data) =>
-    decode(data).pipe(
+    decode(FormBody.readInputs(data, schema)).pipe(
       Effect.matchEffect({
         onFailure: (): Effect.Effect<ReadonlyArray<FormIssue>, never, RefineR> =>
           Effect.succeed([]),
@@ -180,6 +194,13 @@ export interface Blurred {
   readonly path: FormPath;
   /** Runs after the field's own validators and before any whole-form validation. */
   readonly listener: Effect.Effect<void>;
+}
+
+/** An input judged its own text: see {@link reportInput}. */
+export interface InputReported {
+  readonly _tag: "InputReported";
+  readonly path: FormPath;
+  readonly issue: Option.Option<InputIssue>;
 }
 
 /** A submission was stopped before it was sent: see {@link refuse}. */
@@ -230,6 +251,7 @@ export type FieldEvent<A, Message = unknown> =
   | Touched
   | Validated
   | Refused
+  | InputReported
   | Reset<A>
   | Reverted
   | Hydrated<A, Message>
@@ -435,6 +457,17 @@ export const cancel: Cancelled = { _tag: "Cancelled" };
 export const validatorKey = (path: FormPath, trigger: FieldTrigger): string =>
   `${Path.toString(path)}:${trigger}`;
 
+/**
+ * Record what the input at `path` finds wrong with the text in it, or that it
+ * no longer does. The issue counts as one of the field's client errors until
+ * then, whatever its validators say meanwhile.
+ */
+export const reportInput = (path: FormPath, issue: Option.Option<InputIssue>): InputReported => ({
+  _tag: "InputReported",
+  path,
+  issue,
+});
+
 /** Whether an async validator of the field at `path` is running. */
 export const isValidatingAt = (
   validating: Readonly<Record<string, number>>,
@@ -533,6 +566,29 @@ export interface FormController<A, Message = unknown, R = never> {
 /** The {@link ControllerState.verdicts} of a form judged as a whole. */
 const wholeForm: ReadonlyArray<Verdict> = [{ path: [], isDeep: true, isJudged: true }];
 
+/** `messages`, the validators' for the field at `path`, with its input's own issue taken into account. */
+const withInputIssue = (
+  inputIssues: Readonly<Record<string, InputIssue>>,
+  path: FormPath,
+  messages: ReadonlyArray<string>,
+): ReadonlyArray<string> =>
+  Option.match(R.get(inputIssues, Path.toString(path)), {
+    onNone: () => messages,
+    onSome: ({ message, isUnreadable }) =>
+      isUnreadable || Arr.isReadonlyArrayEmpty(messages) ? [message] : messages,
+  });
+
+/** The validators' `errors` for the whole form, with every input's own issue taken into account. */
+const withInputIssues = (
+  errors: Errors.FormErrors,
+  inputIssues: Readonly<Record<string, InputIssue>>,
+): Errors.FormErrors =>
+  Arr.reduce(R.keys(inputIssues), errors, (tree, key) => {
+    const path = Path.fromString(key);
+    const messages = Option.getOrElse(Errors.getError(tree, path), () => []);
+    return Errors.replaceAt(tree, path, withInputIssue(inputIssues, path, messages));
+  });
+
 /** Whether `verdict` says anything about the field at `path`. */
 const covers = (verdict: Verdict, path: FormPath): boolean =>
   Path.isUnder(path, verdict.path) && (verdict.isDeep || path.length === verdict.path.length);
@@ -558,7 +614,11 @@ const withFieldMessages = <A, Message>(
   path: FormPath,
   messages: ReadonlyArray<string>,
 ): ControllerState<A, Message> =>
-  withVerdict(withClientMessages(state, path, messages), { path, isDeep: false, isJudged: true });
+  withVerdict(withClientMessages(state, path, withInputIssue(state.inputIssues, path, messages)), {
+    path,
+    isDeep: false,
+    isJudged: true,
+  });
 
 /** The {@link FieldStatus} of the field at `path`, by its own messages (shown or not). */
 export const fieldStatus = (
@@ -581,6 +641,7 @@ const initialState = <A, Message>(source: FormState<A, Message>): ControllerStat
   touched: {},
   dirtied: {},
   validating: {},
+  inputIssues: {},
   refinementPaths: [],
   verdicts: source.isPosted ? wholeForm : [],
   hasValidated: source.isPosted,
@@ -631,6 +692,7 @@ const withApplied = <A extends Path.FormValue, Message>(
         server: Errors.remapIndices(state.errors.server, path, map),
       },
       touched: Path.remapKeyedRecord(state.touched, path, map),
+      inputIssues: Path.remapKeyedRecord(state.inputIssues, path, map),
     }),
   });
 };
@@ -647,7 +709,10 @@ const withRefinements = <A, Message>(
     ...state,
     errors: {
       ...state.errors,
-      client: Errors.mergeErrors(cleared, Errors.issuesToErrors(issues)),
+      client: withInputIssues(
+        Errors.mergeErrors(cleared, Errors.issuesToErrors(issues)),
+        state.inputIssues,
+      ),
     },
     refinementPaths: Arr.map(issues, (issue) => issue.path),
   });
@@ -676,6 +741,7 @@ const afterReset = <A, Message>(
     touched: {},
     dirtied: {},
     validating: {},
+    inputIssues: {},
     refinementPaths: [],
     verdicts: [],
     hasValidated: false,
@@ -695,6 +761,7 @@ const afterHydrate = <A, Message>(
   data: from.data,
   settled: from.data,
   errors: { client: Errors.noErrors, server: from.errors },
+  inputIssues: {},
   verdicts: from.isPosted ? wholeForm : [],
   hasValidated: from.isPosted,
   isValid: from.isValid,
@@ -823,7 +890,11 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
     /** The client error tree of `data` under the schema (empty without one). */
     const schemaErrors = (data: A): Errors.FormErrors => {
       if (schema === undefined) return Errors.noErrors;
-      const result = validateValueSync(schema, data, options.validationFormat);
+      const result = validateValueSync(
+        schema,
+        FormBody.readInputs(data, schema),
+        options.validationFormat,
+      );
       return result.isValid ? Errors.noErrors : result.errors;
     };
 
@@ -897,7 +968,7 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
         yield* update((s) =>
           judged({
             ...s,
-            errors: { ...s.errors, client: schemaErrors(s.data) },
+            errors: { ...s.errors, client: withInputIssues(schemaErrors(s.data), s.inputIssues) },
             verdicts: wholeForm,
             hasValidated: true,
           }),
@@ -977,6 +1048,32 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
         Touched: ({ path, touched }) =>
           update((s) => ({ ...s, touched: { ...s.touched, [Path.toString(path)]: touched } })),
         Validated: () => validateNow(),
+        InputReported: ({ path, issue }) =>
+          Effect.gen(function* () {
+            const key = Path.toString(path);
+            const { data, inputIssues, isPosted } = yield* current;
+            if (Option.isNone(issue) && !R.has(inputIssues, key)) return;
+            const validates = isPosted || mode.validation !== "onSubmit";
+            const messages = validates
+              ? Option.getOrElse(Errors.getError(schemaErrors(data), path), () => [])
+              : [];
+            yield* update((s) =>
+              judged({
+                ...withFieldMessages(
+                  {
+                    ...s,
+                    inputIssues: Option.match(issue, {
+                      onNone: () => R.remove(s.inputIssues, key),
+                      onSome: (found) => R.set(s.inputIssues, key, found),
+                    }),
+                  },
+                  path,
+                  messages,
+                ),
+                hasValidated: true,
+              }),
+            );
+          }),
         Refused: () => update((s) => ({ ...s, isPosted: true })),
         Reset: ({ values }) =>
           interrupt(FiberMap.clear(validators)).pipe(

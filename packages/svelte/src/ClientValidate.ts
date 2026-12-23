@@ -11,7 +11,13 @@
  * @module effect-forms-svelte/ClientValidate
  */
 
-import { Errors, Issues, type Path, Validate } from "@thomasfosterau/effect-forms";
+import {
+  Errors,
+  FormData as FormBody,
+  Issues,
+  type Path,
+  Validate,
+} from "@thomasfosterau/effect-forms";
 import * as Option from "effect/Option";
 
 // Terse local aliases onto the namespaced core exports.
@@ -27,7 +33,7 @@ export function validateData(
   data: Path.FormValue,
   format?: LeafFormatter,
 ): FormErrors {
-  const result = validateValueSync(schema, data, format);
+  const result = validateValueSync(schema, FormBody.readInputs(data, schema), format);
   return result.isValid ? noErrors : result.errors;
 }
 

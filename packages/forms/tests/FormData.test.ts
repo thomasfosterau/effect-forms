@@ -1,10 +1,17 @@
 import * as Arr from "effect/Array";
 import * as Arbitrary from "effect/Arbitrary";
+import * as DateTime from "effect/DateTime";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
 import { it } from "@effect/vitest";
 import { assert, describe, expect } from "vite-plus/test";
-import { encode, formDataToObject, parseFieldPath, toEntries } from "../src/FormData.ts";
+import {
+  encode,
+  formDataToObject,
+  parseFieldPath,
+  readInputs,
+  toEntries,
+} from "../src/FormData.ts";
 
 const sparse = <A>(length: number, entries: ReadonlyArray<readonly [number, A]>): Array<A> => {
   const values: Array<A> = [];
@@ -301,5 +308,47 @@ describe("formDataToObject on hostile field names", () => {
       ]),
     );
     expect(out.tags).toEqual(["y"]);
+  });
+});
+
+describe("readInputs", () => {
+  const Person = Schema.Struct({
+    age: Schema.FiniteFromString,
+    height: Schema.optionalKey(Schema.Finite),
+    weight: Schema.NullOr(Schema.Finite),
+    size: Schema.Finite,
+    code: Schema.Union([Schema.String, Schema.Finite]),
+    scores: Schema.Array(Schema.Struct({ value: Schema.optional(Schema.FiniteFromString) })),
+  });
+
+  it("gives a bound number input's value the form the schema reads", () => {
+    const data = {
+      age: 36,
+      height: 1.8,
+      weight: 70,
+      size: 4,
+      code: 7,
+      scores: [{ value: 1 }, { value: "2" }],
+    };
+    expect(readInputs(data, Person)).toEqual({
+      ...data,
+      age: "36",
+      scores: [{ value: "1" }, { value: "2" }],
+    });
+  });
+
+  it("reads an emptied number input as blank, absent or null, as the schema allows", () => {
+    const emptied = readInputs(
+      { age: null, height: null, weight: null, size: null, scores: [{ value: null }] },
+      Person,
+    );
+    expect(emptied).toStrictEqual({ age: "", weight: null, size: null, scores: [{}] });
+  });
+
+  it("leaves dates, files and fields the schema doesn't know alone", () => {
+    const date = DateTime.toDateUtc(DateTime.makeUnsafe(0));
+    const file = new File(["x"], "x.txt");
+    const data = { age: date, extra: null, code: file };
+    expect(readInputs(data, Person)).toEqual(data);
   });
 });

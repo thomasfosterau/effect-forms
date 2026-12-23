@@ -377,6 +377,84 @@ export function formDataToObject(source: FormBodySource, schema?: Schema.Top): F
   );
 }
 
+/** The leaf members of an encoded AST: unions flattened, suspensions forced. */
+function leavesOf(ast: SchemaAST.AST): Array<SchemaAST.AST> {
+  if (SchemaAST.isUnion(ast)) return Arr.flatMap(ast.types, leavesOf);
+  return SchemaAST.isSuspend(ast) ? leavesOf(SchemaAST.toEncoded(ast.thunk())) : [ast];
+}
+
+/** Whether a string is all the schema reads here, of what a number input can give. */
+const readsOnlyText = (leaves: ReadonlyArray<SchemaAST.AST>): boolean =>
+  Arr.some(leaves, SchemaAST.isString) &&
+  !Arr.some(
+    leaves,
+    (leaf) =>
+      SchemaAST.isNumber(leaf) ||
+      SchemaAST.isUnknown(leaf) ||
+      SchemaAST.isAny(leaf) ||
+      (SchemaAST.isLiteral(leaf) && P.isNumber(leaf.literal)),
+  );
+
+/** What an emptied number input's `null` means under `ast`: `null` where that is allowed, else absent, else blank. */
+const readNull = (ast: SchemaAST.AST): Path.FormValue => {
+  const leaves = leavesOf(ast);
+  if (
+    Arr.some(
+      leaves,
+      (leaf) => SchemaAST.isNull(leaf) || SchemaAST.isUnknown(leaf) || SchemaAST.isAny(leaf),
+    )
+  )
+    return null;
+  if (ast.context?.isOptional === true || Arr.some(leaves, SchemaAST.isUndefined)) return undefined;
+  return readsOnlyText(leaves) ? "" : null;
+};
+
+const isFormList = (value: Path.FormValue): value is ReadonlyArray<Path.FormValue> =>
+  Arr.isArray(value);
+
+const readInput = (
+  value: Path.FormValue,
+  encoded: Option.Option<SchemaAST.AST>,
+): Path.FormValue => {
+  if (Option.isNone(encoded)) return value;
+  if (value === null) return readNull(encoded.value);
+  if (P.isNumber(value)) return readsOnlyText(leavesOf(encoded.value)) ? String(value) : value;
+  if (isFormList(value)) {
+    return Arr.map(value, (item, i) => readInput(item, encodedChild(encoded, String(i))));
+  }
+  if (!P.isObject(value) || value instanceof Date || isBlob(value)) return value;
+  const read = Arr.map(
+    R.toEntries<string, Path.FormValue>(value),
+    ([key, child]) => [key, child, readInput(child, encodedChild(encoded, key))] as const,
+  );
+  // An absent optional key, not one holding `undefined`, which an exact optional rejects.
+  const kept = Arr.filter(read, ([, child, next]) => next !== undefined || child === undefined);
+  return R.fromEntries(Arr.map(kept, ([key, , next]) => [key, next] as const));
+};
+
+/**
+ * `data` as the body it posts would read, where a bound number input holds
+ * something else: a number becomes a string where `schema` reads only text
+ * (`Schema.FiniteFromString`), and the `null` of an emptied one becomes the
+ * absent or blank value the schema expects. Client-side validation decodes
+ * this, so it agrees with the server.
+ *
+ * @example
+ * ```ts
+ * import * as Schema from "effect/Schema"
+ * import { FormData } from "@thomasfosterau/effect-forms"
+ *
+ * const Person = Schema.Struct({
+ *   age: Schema.FiniteFromString,
+ *   height: Schema.optional(Schema.Finite),
+ * })
+ * console.log(FormData.readInputs({ age: 36, height: null }, Person)) // { age: "36" }
+ * ```
+ */
+export function readInputs(data: Path.FormValue, schema: Schema.Top): Path.FormValue {
+  return readInput(data, Option.some(SchemaAST.toEncoded(schema.ast)));
+}
+
 /** Whether a value is a `Blob` (a `File` is one), including runtimes without a global `Blob`. */
 const isBlob = (value: Path.FormValue): value is Blob =>
   !P.isUndefined(globalThis.Blob) && value instanceof Blob;

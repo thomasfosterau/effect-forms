@@ -64,6 +64,14 @@ import {
   type ScrollToError,
   summaryOf,
 } from "./ErrorFocus.ts";
+import {
+  aroundSubmit,
+  type Control,
+  issueOf,
+  namedControls,
+  type ValidityMessages,
+  type ValidityReport,
+} from "./Validity.ts";
 import { dispatchChange, type FieldListener, type FormListeners } from "./Listeners.ts";
 import { computeTainted, isAnyTainted, isTaintedAt, type TaintedFields } from "./Tainted.ts";
 
@@ -140,7 +148,7 @@ export interface FieldMeta {
 }
 
 /** The attributes {@link FieldHandle.attrs} answers, for one input. */
-export interface FieldAttributes extends InputConstraint {
+export interface FieldAttributes extends Omit<InputConstraint, "type"> {
   readonly id: string;
   readonly name: string;
   readonly type?: HTMLInputTypeAttribute;
@@ -167,6 +175,7 @@ export type FieldHost<A extends Path.FormValue> = Pick<
   | "isDirtyAt"
   | "isDefaultValueAt"
   | "statusAt"
+  | "validityAt"
   | "handleBlur"
 > & {
   /** The form's id, which prefixes its field ids. */
@@ -228,12 +237,13 @@ export class FieldHandle<A extends Path.FormValue, V> {
    * Every attribute this field's input needs, to spread onto it: `id`,
    * `name`, `type`, the native {@link constraints}, the blur handler, and the
    * ARIA attributes that tie it to its messages. `aria-invalid` follows {@link
-   * visibleErrors}, so an untouched field isn't announced as wrong. Leave
-   * `type` out for a `<select>` or `<textarea>`.
+   * visibleErrors}, so an untouched field isn't announced as wrong. Without
+   * `type`, it is the one the schema suggests, if any (see {@link
+   * Constraints.InputConstraint}).
    *
-   * A checkbox gets no constraints: `required` on one means "must be ticked",
-   * not "must have a value". The options of a radio group share the field, so
-   * give each its own `id` after the spread.
+   * A checkbox is `required` only where the schema says it must be ticked. The
+   * options of a radio group share the field, so give each its own `id` after
+   * the spread.
    */
   attrs(type?: HTMLInputTypeAttribute): FieldAttributes {
     const attributes: Mutable<FieldAttributes> = {
@@ -242,9 +252,22 @@ export class FieldHandle<A extends Path.FormValue, V> {
       "aria-describedby": this.errorsId,
       onblur: this.handleBlur,
     };
-    if (type !== undefined) attributes.type = type;
+    const { type: derived, ...constraints } = this.constraints;
+    const inputType = type ?? derived;
+    if (inputType !== undefined) attributes.type = inputType;
     if (Arr.isReadonlyArrayNonEmpty(this.visibleErrors)) attributes["aria-invalid"] = "true";
-    return type === "checkbox" ? attributes : { ...this.constraints, ...attributes };
+    // Constraints for some other input would make ticking the box compulsory.
+    const isOverridden = inputType === "checkbox" && derived !== "checkbox";
+    return isOverridden ? attributes : { ...constraints, ...attributes };
+  }
+
+  /**
+   * An attachment tying this field's errors to the browser's own validation
+   * of its input — `{@attach field.validity}`. See {@link FormStore.validity},
+   * which does the same for every input of a form.
+   */
+  get validity(): Attachment<Control> {
+    return this.#store.validityAt(this.#focus);
   }
 
   /** This field's {@link FieldMeta}. */
@@ -414,6 +437,11 @@ export interface FormOptions<S extends Validate.ServiceFreeSchema, A, Message, R
    * annotation, else its name.
    */
   readonly labels?: Readonly<Record<string, string>>;
+  /**
+   * What to say when the browser finds something wrong with an input
+   * ({@link FormStore.validity}), in place of the English defaults.
+   */
+  readonly validityMessages?: Partial<ValidityMessages>;
 }
 
 /** The options a {@link FormStore} is constructed with: {@link FormOptions} with its `layer` supplied. */
@@ -495,6 +523,15 @@ export interface SummaryProps {
   readonly id: string;
   readonly tabindex: -1;
   readonly role?: "alert";
+}
+
+/** The inputs a {@link FormStore.validity} attachment covers, and how each relates to a field. */
+interface ValiditySource {
+  readonly form: () => Option.Option<HTMLFormElement>;
+  readonly controls: () => ReadonlyArray<Control>;
+  readonly pathOf: (control: Control) => FormPath;
+  /** The first visible error of each control's field, read now. */
+  readonly errors: () => (control: Control) => Option.Option<string>;
 }
 
 /** A reactive form, returned by {@link createForm}. */
@@ -989,6 +1026,106 @@ export class FormStore<
    */
   field<V>(at: LensAt<A, V>): FieldHandle<A, V> {
     return new FieldHandle(this, resolveAt(at, this.root));
+  }
+
+  /**
+   * An attachment tying the form's errors to the browser's own validation of
+   * its inputs, matched by `name`: `<form {@attach form.validity()}>`.
+   *
+   * - `"store"` makes what only the browser can see one of the field's client
+   *   errors: `12e` in a number input reads as empty, and would otherwise be
+   *   reported as missing. The messages are `validityMessages`.
+   * - `"native"` puts each field's first visible error on its input with
+   *   `setCustomValidity`, so the browser shows it in its own bubble and
+   *   `:invalid` matches. It never blocks a submit button.
+   * - `"both"`, the default, does both.
+   */
+  validity(options: { readonly report?: ValidityReport } = {}): Attachment<HTMLFormElement> {
+    return (form) => {
+      this.#attachValidity(form, options.report ?? "both", {
+        form: () => Option.some(form),
+        controls: () => namedControls(form),
+        pathOf: ({ name }) => Path.fromString(name),
+        errors: () => {
+          const summary = this.errorSummary;
+          return ({ name }) =>
+            Arr.findFirst(summary, (entry) => entry.name === name).pipe(
+              Option.map((entry) => entry.message),
+            );
+        },
+      });
+    };
+  }
+
+  /** {@link validity} for the one input of the field `at` names. */
+  validityAt<V>(
+    at: At<A, V>,
+    options: { readonly report?: ValidityReport } = {},
+  ): Attachment<Control> {
+    const focus = resolveAt(at, this.root);
+    return (control) => {
+      this.#attachValidity(control, options.report ?? "both", {
+        form: () => Option.fromNullishOr(control.form),
+        controls: () => [control],
+        pathOf: () => focus.path,
+        errors: () => {
+          const message = Arr.head(this.visibleErrorsAt(focus));
+          return () => message;
+        },
+      });
+    };
+  }
+
+  /** Watch `source`'s controls for as long as the attachment that calls this is in place. */
+  #attachValidity(target: HTMLElement, report: ValidityReport, source: ValiditySource): void {
+    if (report !== "native") {
+      $effect(() => {
+        const read = (): void => {
+          Arr.forEach(source.controls(), (control) =>
+            this.#reportInput(
+              source.pathOf(control),
+              issueOf(control, this.#options.validityMessages),
+            ),
+          );
+        };
+        target.addEventListener("input", read);
+        untrack(read);
+        return () => {
+          target.removeEventListener("input", read);
+          Arr.forEach(source.controls(), (control) =>
+            this.#reportInput(source.pathOf(control), Option.none()),
+          );
+        };
+      });
+    }
+    if (report === "store") return;
+    const mirror = (messageOf: (control: Control) => Option.Option<string>): void =>
+      Arr.forEach(source.controls(), (control) =>
+        control.setCustomValidity(Option.getOrElse(messageOf(control), () => "")),
+      );
+    const clear = (): void => mirror(() => Option.none());
+    $effect(() => mirror(source.errors()));
+    $effect(() => {
+      const stop = aroundSubmit(target.ownerDocument, source.form, clear, () =>
+        mirror(source.errors()),
+      );
+      return () => {
+        stop();
+        clear();
+      };
+    });
+  }
+
+  /** Tell the controller what an input finds wrong with its text, if that has changed. */
+  #reportInput(path: FormPath, issue: Option.Option<Controller.InputIssue>): void {
+    const known = R.get(this.#projected.inputIssues, Path.toString(path));
+    const isKnown = Option.match(issue, {
+      onNone: () => Option.isNone(known),
+      onSome: ({ message }) => Option.exists(known, (last) => last.message === message),
+    });
+    if (isKnown) return;
+    this.#dispatch(Controller.adopt(this.#handOver()));
+    this.#dispatch(Controller.reportInput(path, issue));
   }
 
   /**
