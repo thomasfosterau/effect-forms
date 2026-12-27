@@ -1,5 +1,6 @@
 import { assert, describe, expect, it } from "vite-plus/test";
 import * as Arr from "effect/Array";
+import * as Effect from "effect/Effect";
 import { flow } from "effect/Function";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
@@ -186,6 +187,32 @@ describe("Command.plan", () => {
     expect(byKey.caption.updateClearable).toBe(true);
     expect(byKey.document.createRequired).toBe(false);
     expect(byKey.document.updateClearable).toBe(true);
+  });
+});
+
+// A create field the struct lets a payload leave out is not required, however
+// the schema spells it.
+describe("Command.plan — optional keys on create", () => {
+  const omittable = [
+    ["optionalKey(String)", Schema.optionalKey(Schema.String)],
+    ["optionalKey(NullOr(String))", Schema.optionalKey(Schema.NullOr(Schema.String))],
+    ["optional(String)", Schema.optional(Schema.String)],
+    ["UndefinedOr(String)", Schema.UndefinedOr(Schema.String)],
+    ["OptionFromOptionalKey(String)", Schema.OptionFromOptionalKey(Schema.String)],
+    [
+      "withDecodingDefaultKey(String)",
+      Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("en"))),
+    ],
+  ] as const;
+
+  it.each(omittable)("leaves a blank %s out of the payload", (_name, field) => {
+    const create = Schema.Struct({ id: Uuid, title: Schema.String, note: field });
+    const commandPlan = plan(create, Schema.Struct({ id: Uuid }));
+    expect(commandPlan.fields.map(({ createRequired, key }) => [key, createRequired])).toEqual([
+      ["title", true],
+      ["note", false],
+    ]);
+    expect(createPayload(commandPlan)({ title: "T", note: "" })).toEqual({ title: "T" });
   });
 });
 

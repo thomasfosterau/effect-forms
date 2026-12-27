@@ -45,7 +45,7 @@ export interface FieldPlan {
   readonly kind: FieldKind;
   /** Present on the create struct. */
   readonly inCreate: boolean;
-  /** Bare (non-optional) on the create struct. */
+  /** The create struct refuses a payload that leaves the key out. */
   readonly createRequired: boolean;
   /** Present on the update struct. */
   readonly inUpdate: boolean;
@@ -169,7 +169,14 @@ export type InvalidFieldPayload = InvalidJsonRowsError | InvalidStructuredJsonEr
  * {@link FieldKind}, plus the absent values (`undefined`, `null`) the
  * required / clearable checks try.
  */
-type ProbeInput = ReadonlyArray<never> | boolean | number | string | null | undefined;
+type ProbeInput =
+  | ReadonlyArray<never>
+  | Readonly<Record<string, never>>
+  | boolean
+  | number
+  | string
+  | null
+  | undefined;
 
 /**
  * Run one decode probe: whether the schema accepts the input, plus the decoded
@@ -185,6 +192,15 @@ const probe = (schema: ServiceFreeSchema, input: ProbeInput): Exit.Exit<unknown,
 /** True when a schema decodes the given input without failing. */
 const decodes = (schema: ServiceFreeSchema, input: ProbeInput): boolean =>
   Exit.isSuccess(probe(schema, input));
+
+/**
+ * True when a create payload may leave the field out: its key is optional
+ * (`Schema.optionalKey`, a decoding default), or its value may be `undefined`.
+ * Key optionality belongs to the struct rather than the field's own decode, so
+ * it is probed through a struct that holds only this field.
+ */
+const isOmittable = (key: string, schema: ServiceFreeSchema): boolean =>
+  decodes(schema, undefined) || decodes(Schema.Struct({ [key]: schema }), {});
 
 /** A syntactically valid UUID no other field kind accepts as non-text. */
 const PROBE_UUID = "9f8c1c2e-4b3a-4c5d-8e6f-0a1b2c3d4e5f";
@@ -354,7 +370,7 @@ export const plan = (create: StructLike, update: StructLike): CommandPlan => {
       key,
       kind,
       inCreate: createField !== undefined,
-      createRequired: createField !== undefined && !decodes(createField, undefined),
+      createRequired: createField !== undefined && !isOmittable(key, createField),
       inUpdate: updateField !== undefined,
       updateClearable: updateField !== undefined && decodes(updateField, null),
     };
