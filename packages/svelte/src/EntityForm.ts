@@ -23,6 +23,7 @@
 
 import type { Component } from "svelte";
 import { Command, type Validate } from "@thomasfosterau/effect-forms";
+import type { FormSchema } from "./FormStore.svelte.ts";
 import * as Arr from "effect/Array";
 import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
@@ -128,12 +129,23 @@ export interface CommandStructLike {
   readonly fields: Readonly<Record<string, Validate.ServiceFreeSchema>>;
 }
 
+/**
+ * The derived Form-Input schema of one mode: a {@link FormSchema} over
+ * {@link Command.FormInputRecord}. A renderer seeds a store straight from
+ * it — `createForm({ schema: definition.createInput, defaults:
+ * definition.createDefaults })` — with no `FormStore` constructor and no casts.
+ */
+export type EntityFormInput = FormSchema & {
+  readonly Type: Command.FormInputRecord;
+  readonly Encoded: Command.FormInputRecord;
+};
+
 /** The value `defineEntityForm` returns — everything one renderer needs. */
 export interface EntityFormDefinition {
   readonly plan: Command.CommandPlan;
   readonly entries: readonly EntityFormEntry[];
-  readonly createInput: Command.FormInputField;
-  readonly updateInput: Command.FormInputField;
+  readonly createInput: EntityFormInput;
+  readonly updateInput: EntityFormInput;
   readonly createDefaults: Readonly<Record<string, string>>;
   readonly updateDefaults: Readonly<Record<string, string>>;
   /** `Command.createAdapter` over the plan: the create payload, or why a posted field can't be read. */

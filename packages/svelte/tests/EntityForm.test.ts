@@ -4,7 +4,7 @@ import * as TriState from "@thomasfosterau/effect-ext/TriState";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type { Component } from "svelte";
-import { defineEntityForm, type EntityFormEntry } from "../src/EntityForm.ts";
+import { defineEntityForm, type EntityFormEntry, type EntityFormInput } from "../src/EntityForm.ts";
 
 /** The payload of an adapter whose every field can be read. */
 const payloadOf = Result.getOrElse((error: Command.InvalidFieldPayload) =>
@@ -52,7 +52,7 @@ const Picker: Component<{ readonly label: string }> = () => ({});
 const RowsWidget: Component<{ readonly label: string }> = () => ({});
 
 // `createInput` / `updateInput` need no decoding services, so they decode synchronously.
-const decodeInput = (input: Command.FormInputField) => Schema.decodeUnknownSync(input);
+const decodeInput = (input: EntityFormInput) => Schema.decodeUnknownSync(input);
 
 const submit = { create: () => "Create thing", update: () => "Save changes" };
 
@@ -129,6 +129,14 @@ describe("defineEntityForm", () => {
     expect(definition.createDefaults).toMatchObject({ id: "", title: "", parentId: "" });
     const decodeUpdate = decodeInput(definition.updateInput);
     expect(() => decodeUpdate({ id: "nope" })).toThrow("Expected a UUID");
+  });
+
+  it("derives input schemas that decode a filled record unchanged (strings in, same record out)", () => {
+    const id = "9f8c1c2e-4b3a-4c5d-8e6f-0a1b2c3d4e5f";
+    const filledUpdate = { id, title: "T", parentId: id, note: "n", rows: "[]" };
+    expect(decodeInput(definition.updateInput)(filledUpdate)).toEqual(filledUpdate);
+    const filledCreate = { title: "T", parentId: id, note: "n", rows: "[]" };
+    expect(decodeInput(definition.createInput)(filledCreate)).toEqual(filledCreate);
   });
 
   it("threads adapter and input overrides through", () => {
