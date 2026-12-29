@@ -89,15 +89,6 @@ export type AdaptOverrides = Readonly<
 >;
 
 /**
- * A Form-Input schema field: any schema with no decoding or encoding service
- * requirements, so the struct {@link formInputFields} builds decodes
- * synchronously. The derived fields are strings (min-length or UUID checked
- * where the plan requires it) or optional strings; an override may be any
- * such schema.
- */
-export type FormInputField = Schema.Codec<unknown, unknown>;
-
-/**
  * The wire shape of one validated multipart field: a string, or `undefined`
  * for a field the submission left out (every derived field but a required
  * create field is `Schema.optional(Schema.String)`).
@@ -106,6 +97,16 @@ const FormInputValue = Schema.UndefinedOr(Schema.String);
 
 /** One validated multipart field's value: a string, or `undefined` when the field was absent. */
 export type FormInputValue = typeof FormInputValue.Type;
+
+/**
+ * A Form-Input schema field: a service-free codec whose decoded and encoded
+ * sides are both {@link FormInputValue}s, so the struct {@link formInputFields}
+ * builds is a form schema over {@link FormInputRecord} — it decodes
+ * synchronously, and its `Type` / `Encoded` are form values a form store can
+ * hold. The derived fields are strings (min-length or UUID checked where the
+ * plan requires it) or optional strings; an override may be any such schema.
+ */
+export type FormInputField = Schema.Codec<FormInputValue, FormInputValue>;
 
 /** The wire shape of a validated all-string multipart input. */
 const FormInputRecord = Schema.Record(Schema.String, FormInputValue);
