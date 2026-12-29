@@ -516,11 +516,9 @@ function homogeneousItem(ast: SchemaAST.Arrays): Option.Option<SchemaAST.AST> {
 const isNonEmptyList = (ast: SchemaAST.Arrays): boolean =>
   Arr.isReadonlyArrayNonEmpty(ast.elements) ||
   Arr.some(flattenChecks(ast.checks), (filter) =>
-    Option.match(Option.fromUndefinedOr(filter.annotations?.representation), {
-      onNone: () => false,
-      onSome: (representation) =>
-        Option.exists(applyPayloadPatch(representation), (patch) => (patch.minlength ?? 0) > 0),
-    }),
+    Option.exists(Option.fromUndefinedOr(filter.annotations?.representation), (representation) =>
+      Option.exists(applyPayloadPatch(representation), (patch) => (patch.minlength ?? 0) > 0),
+    ),
   );
 
 /**

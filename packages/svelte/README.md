@@ -24,7 +24,7 @@ Server (`+page.server.ts` or any action) produces a `FormState` with the core's 
   let { data } = $props(); // data.form is the server FormState
 
   const form = createForm(data.form, {
-    schema: Signup,        // enables client-side validation
+    schema: Signup, // enables client-side validation
     resetForm: true,
     taintedMessage: "You have unsaved changes.",
     onUpdated: ({ form }) => form.isValid && toast("Saved"),

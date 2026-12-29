@@ -99,20 +99,18 @@ export function isAnyTainted(tainted: TaintedFields): boolean {
 /** Whether the field at `path` (or anything beneath it) is tainted. */
 export function isTaintedAt(tainted: TaintedFields, path: FormPath): boolean {
   const go = (node: Option.Option<boolean | TaintedFields>, rest: FormPath): boolean =>
-    Option.match(node, {
-      onNone: () => false,
-      onSome: (present) =>
-        Arr.match(rest, {
-          onEmpty: () => (P.isBoolean(present) ? present : isAnyTainted(present)),
-          onNonEmpty: (segments) =>
-            P.isBoolean(present)
-              ? present
-              : go(
-                  Option.fromUndefinedOr(present[String(Arr.headNonEmpty(segments))]),
-                  Arr.tailNonEmpty(segments),
-                ),
-        }),
-    });
+    Option.exists(node, (present) =>
+      Arr.match(rest, {
+        onEmpty: () => (P.isBoolean(present) ? present : isAnyTainted(present)),
+        onNonEmpty: (segments) =>
+          P.isBoolean(present)
+            ? present
+            : go(
+                Option.fromUndefinedOr(present[String(Arr.headNonEmpty(segments))]),
+                Arr.tailNonEmpty(segments),
+              ),
+      }),
+    );
   return go(Option.some(tainted), path);
 }
 
