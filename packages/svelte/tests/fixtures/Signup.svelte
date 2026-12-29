@@ -26,9 +26,13 @@
 <!-- `email` comes before `name` here, and after it in the schema. -->
 <form {...form.props} novalidate>
   <input {...email.attrs("email")} bind:value={email.value} />
-  <ul id={email.errorsId}>{#each email.visibleErrors as m (m)}<li>{m}</li>{/each}</ul>
+  <ul id={email.errorsId}>
+    {#each email.visibleErrors as m (m)}<li>{m}</li>{/each}
+  </ul>
   <input {...name.attrs("text")} bind:value={name.value} />
-  <ul id={name.errorsId}>{#each name.visibleErrors as m (m)}<li>{m}</li>{/each}</ul>
+  <ul id={name.errorsId}>
+    {#each name.visibleErrors as m (m)}<li>{m}</li>{/each}
+  </ul>
   <input type="checkbox" {...terms.attrs("checkbox")} bind:checked={terms.value} />
   <button>Sign up</button>
 </form>
