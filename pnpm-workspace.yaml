@@ -39,7 +39,7 @@ catalog:
   effect: 4.2.1
   # Loaded by oxlint as a JS plugin: only its script-level rules run there.
   eslint-plugin-svelte: 3.24.1
-  fallow: 3.48.0
+  fallow: 4.1.0
   happy-dom: ^21.0.4
   svelte: ^5.59.2
   svelte-check: ^4.7.8
