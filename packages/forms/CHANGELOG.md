@@ -1,5 +1,11 @@
 # @thomasfosterau/effect-forms
 
+## 0.12.1
+
+### Patch Changes
+
+- a165042: Bundlers now drop the parts of the library an app doesn't use: the calls each module makes while loading are marked pure.
+
 ## 0.12.0
 
 ### Minor Changes
