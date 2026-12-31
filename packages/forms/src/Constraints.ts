@@ -7,11 +7,11 @@
  * @module effect-forms/Constraints
  */
 
-import * as Arr from "effect/Array";
-import * as Num from "effect/Number";
+import * as Array from "effect/Array";
+import * as Number from "effect/Number";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 import type * as SchemaRepresentation from "effect/SchemaRepresentation";
@@ -96,9 +96,9 @@ export interface InputConstraints {
 export const isLeafConstraint = (
   value: InputConstraint | InputConstraints,
 ): value is InputConstraint =>
-  Arr.some(
-    R.values<string, unknown>({ ...value }),
-    (member) => P.isNotUndefined(member) && !P.isObject(member),
+  Array.some(
+    Record.values<string, unknown>({ ...value }),
+    (member) => Predicate.isNotUndefined(member) && !Predicate.isObject(member),
   );
 
 /** Whether a property's type AST is optional (so the field is not required). */
@@ -112,7 +112,7 @@ const isOptional = (type: SchemaAST.AST): boolean => type.context?.isOptional ==
  */
 function unwrapOptional(type: SchemaAST.AST): SchemaAST.AST {
   if (!SchemaAST.isUnion(type)) return type;
-  return Arr.findFirst(
+  return Array.findFirst(
     type.types,
     (member) => !SchemaAST.isUndefined(member) && !SchemaAST.isNull(member),
   ).pipe(Option.match({ onNone: () => type, onSome: unwrapOptional }));
@@ -123,8 +123,8 @@ function flattenChecks(
   checks?: ReadonlyArray<SchemaAST.Check<never>>,
 ): Array<SchemaAST.Filter<never>> {
   if (checks === undefined) return [];
-  return Arr.flatMap(checks, (check) =>
-    P.isTagged(check, "FilterGroup") ? flattenChecks(check.checks) : [check],
+  return Array.flatMap(checks, (check) =>
+    Predicate.isTagged(check, "FilterGroup") ? flattenChecks(check.checks) : [check],
   );
 }
 
@@ -158,9 +158,9 @@ const endsWithAnchor = (source: string): boolean => {
  * {@link htmlPattern}, which such a source fails.
  */
 function topLevelAlternatives(source: string): Array<string> {
-  const scanned = Arr.reduce(
-    Arr.fromIterable(source),
-    { done: Arr.empty<string>(), current: "", escaped: false, classes: 0, groups: 0 },
+  const scanned = Array.reduce(
+    Array.fromIterable(source),
+    { done: Array.empty<string>(), current: "", escaped: false, classes: 0, groups: 0 },
     (state, char) => {
       const next = { ...state, current: state.current + char, escaped: false };
       if (state.escaped) return next;
@@ -195,7 +195,7 @@ const compilesAsHtmlPattern = Option.liftThrowable(
 function htmlPattern(source: string, flags: string): Option.Option<string> {
   if (!/^[dguv]*$/.test(flags)) return Option.none();
   const alternatives = topLevelAlternatives(source);
-  const anchored = Arr.every(
+  const anchored = Array.every(
     alternatives,
     (alternative) => alternative.startsWith("^") && endsWithAnchor(alternative),
   );
@@ -224,54 +224,54 @@ const patchFrom =
  * patch: it makes `step` fall back to `1` and lets an exclusive bound tighten
  * to an inclusive one, so it's handled in {@link constraintFromChecks}.
  */
-const payloadPatches: R.ReadonlyRecord<
+const payloadPatches: Record.ReadonlyRecord<
   string,
   (payload: Schema.Json) => Option.Option<ConstraintPatch>
 > = {
-  "effect/schema/isMinLength": patchFrom(Schema.Struct({ minLength: Schema.Finite }), (p) => ({
-    minlength: p.minLength,
+  "effect/schema/isMinLength": patchFrom(Schema.Struct({ minLength: Schema.Finite }), (part) => ({
+    minlength: part.minLength,
   })),
-  "effect/schema/isMaxLength": patchFrom(Schema.Struct({ maxLength: Schema.Finite }), (p) => ({
-    maxlength: p.maxLength,
+  "effect/schema/isMaxLength": patchFrom(Schema.Struct({ maxLength: Schema.Finite }), (part) => ({
+    maxlength: part.maxLength,
   })),
   "effect/schema/isBetweenLength": patchFrom(
     Schema.Struct({ minimum: Schema.Finite, maximum: Schema.Finite }),
-    (p) => ({ minlength: p.minimum, maxlength: p.maximum }),
+    (part) => ({ minlength: part.minimum, maxlength: part.maximum }),
   ),
   "effect/schema/isPattern": patchFrom(
     Schema.Struct({ source: Schema.String, flags: Schema.optionalKey(Schema.String) }),
-    (p) =>
-      Option.match(htmlPattern(p.source, p.flags ?? ""), {
+    (part) =>
+      Option.match(htmlPattern(part.source, part.flags ?? ""), {
         onNone: () => ({}),
         onSome: (pattern) => ({ pattern }),
       }),
   ),
   "effect/schema/isGreaterThan": patchFrom(
     Schema.Struct({ exclusiveMinimum: Schema.Finite }),
-    (p) => ({ exclusiveMinimum: p.exclusiveMinimum }),
+    (part) => ({ exclusiveMinimum: part.exclusiveMinimum }),
   ),
   "effect/schema/isGreaterThanOrEqualTo": patchFrom(
     Schema.Struct({ minimum: Schema.Finite }),
-    (p) => ({ minimum: p.minimum }),
+    (part) => ({ minimum: part.minimum }),
   ),
   "effect/schema/isLessThan": patchFrom(
     Schema.Struct({ exclusiveMaximum: Schema.Finite }),
-    (p) => ({ exclusiveMaximum: p.exclusiveMaximum }),
+    (part) => ({ exclusiveMaximum: part.exclusiveMaximum }),
   ),
   "effect/schema/isLessThanOrEqualTo": patchFrom(
     Schema.Struct({ maximum: Schema.Finite }),
-    (p) => ({ maximum: p.maximum }),
+    (part) => ({ maximum: part.maximum }),
   ),
   "effect/schema/isBetween": patchFrom(
     Schema.Struct({ minimum: Schema.Finite, maximum: Schema.Finite }),
-    (p) => ({ minimum: p.minimum, maximum: p.maximum }),
+    (part) => ({ minimum: part.minimum, maximum: part.maximum }),
   ),
-  "effect/schema/isMultipleOf": patchFrom(Schema.Struct({ divisor: Schema.Finite }), (p) => ({
-    divisor: p.divisor,
+  "effect/schema/isMultipleOf": patchFrom(Schema.Struct({ divisor: Schema.Finite }), (part) => ({
+    divisor: part.divisor,
   })),
   "effect-forms/isMimeType": patchFrom(
     Schema.Struct({ accept: Schema.Array(Schema.String) }),
-    (p) => ({ accept: p.accept.join(",") }),
+    (part) => ({ accept: part.accept.join(",") }),
   ),
 };
 
@@ -282,7 +282,7 @@ const payloadPatches: R.ReadonlyRecord<
 const applyPayloadPatch = (
   representation: SchemaRepresentation.RepresentationAnnotation,
 ): Option.Option<ConstraintPatch> =>
-  Option.flatMap(R.get(payloadPatches, representation.id), (patch) =>
+  Option.flatMap(Record.get(payloadPatches, representation.id), (patch) =>
     patch(representation.payload),
   );
 /** Whether a check is `Schema.isInt` (it implies `step="1"`, not an attribute payload). */
@@ -305,10 +305,10 @@ interface Settled {
 /** Combine two optional bounds, keeping the tighter one. */
 const tighter =
   (pick: (a: number, b: number) => number) =>
-  (a: Option.Option<number>, b: Option.Option<number>): Option.Option<number> =>
-    Option.zipWith(a, b, pick).pipe(
-      Option.orElse(() => a),
-      Option.orElse(() => b),
+  (left: Option.Option<number>, right: Option.Option<number>): Option.Option<number> =>
+    Option.zipWith(left, right, pick).pipe(
+      Option.orElse(() => left),
+      Option.orElse(() => right),
     );
 const tighterMin = tighter(Math.max);
 const tighterMax = tighter(Math.min);
@@ -356,7 +356,7 @@ const inclusiveFrom = (
   inward: 1 | -1,
 ): Option.Option<number> =>
   integer
-    ? Option.map(Option.filter(exclusive, Number.isInteger), (n) => n + inward)
+    ? Option.map(Option.filter(exclusive, globalThis.Number.isInteger), (count) => count + inward)
     : Option.none();
 
 /**
@@ -369,12 +369,12 @@ const stepFor = (
   integer: boolean,
   min: Option.Option<number>,
 ): Option.Option<number> =>
-  Arr.findFirst(Arr.getSomes([divisor, integer ? Option.some(1) : Option.none()]), (step) =>
-    Option.match(min, { onNone: () => true, onSome: (m) => Num.remainder(m, step) === 0 }),
+  Array.findFirst(Array.getSomes([divisor, integer ? Option.some(1) : Option.none()]), (step) =>
+    Option.match(min, { onNone: () => true, onSome: (size) => Number.remainder(size, step) === 0 }),
   );
 
 /** The input `type` for a value the schema or one of its checks gives a `format`. */
-const formatTypes: R.ReadonlyRecord<string, InputType> = {
+const formatTypes: Record.ReadonlyRecord<string, InputType> = {
   email: "email",
   uri: "url",
   url: "url",
@@ -383,7 +383,7 @@ const formatTypes: R.ReadonlyRecord<string, InputType> = {
 };
 
 /** The input `type` for a value declared as one of Effect's own classes, by its `representation` id. */
-const declarationTypes: R.ReadonlyRecord<string, InputType> = {
+const declarationTypes: Record.ReadonlyRecord<string, InputType> = {
   "effect/schema/File": "file",
   "effect/schema/Date": "date",
   "effect/schema/DateTimeUtc": "datetime-local",
@@ -392,7 +392,7 @@ const declarationTypes: R.ReadonlyRecord<string, InputType> = {
 
 /** Whether a literal, or every member of a union, is one (an enumeration, for a `<select>`). */
 const isEnumeration = (ast: SchemaAST.AST): boolean =>
-  SchemaAST.isUnion(ast) ? Arr.every(ast.types, isEnumeration) : SchemaAST.isLiteral(ast);
+  SchemaAST.isUnion(ast) ? Array.every(ast.types, isEnumeration) : SchemaAST.isLiteral(ast);
 
 /**
  * The `type` for the leaf `ast`, by what it decodes to and what the input
@@ -410,22 +410,23 @@ const typeOf = (
     return isText || SchemaAST.isNumber(encoded) ? Option.some("number") : Option.none();
   }
   const isFlag =
-    SchemaAST.isBoolean(encoded) || (SchemaAST.isLiteral(encoded) && P.isBoolean(encoded.literal));
+    SchemaAST.isBoolean(encoded) ||
+    (SchemaAST.isLiteral(encoded) && Predicate.isBoolean(encoded.literal));
   if (isFlag) return Option.some("checkbox");
   if (SchemaAST.isDeclaration(ast)) {
     const representation = ast.annotations?.["representation"];
-    const id = P.hasProperty(representation, "id") ? representation.id : undefined;
+    const id = Predicate.hasProperty(representation, "id") ? representation.id : undefined;
     return Option.filter(
-      P.isString(id) ? R.get(declarationTypes, id) : Option.none(),
+      Predicate.isString(id) ? Record.get(declarationTypes, id) : Option.none(),
       (type) => isText || type === "file",
     );
   }
   const formats = [
     SchemaAST.resolve(ast)?.format,
-    ...Arr.map(filters, (f) => f.annotations?.format),
+    ...Array.map(filters, (filter) => filter.annotations?.format),
   ];
-  return Arr.findFirst(Arr.filter(formats, P.isString), (format) =>
-    R.get(formatTypes, format),
+  return Array.findFirst(Array.filter(formats, Predicate.isString), (format) =>
+    Record.get(formatTypes, format),
   ).pipe(Option.filter(() => isText));
 };
 
@@ -436,7 +437,7 @@ const formInputOf = (outer: SchemaAST.AST, inner: SchemaAST.AST): FormInput => {
     SchemaAST.resolve(outer),
     SchemaAST.resolve(inner),
   ];
-  return Arr.findFirst(annotations, (found) =>
+  return Array.findFirst(annotations, (found) =>
     Schema.decodeUnknownOption(FormInput)(found?.["formInput"]),
   ).pipe(Option.getOrElse((): FormInput => ({})));
 };
@@ -461,12 +462,12 @@ function constraintFromChecks(outer: SchemaAST.AST, inner: SchemaAST.AST): Input
     inner === outer
       ? flattenChecks(outer.checks)
       : [...flattenChecks(outer.checks), ...flattenChecks(inner.checks)];
-  const representations = Arr.flatMap(filters, (filter) => {
+  const representations = Array.flatMap(filters, (filter) => {
     const representation = filter.annotations?.representation;
     return representation === undefined ? [] : [representation];
   });
 
-  const settled = Arr.reduce(representations, unsettled, (out, representation) =>
+  const settled = Array.reduce(representations, unsettled, (out, representation) =>
     Option.match(applyPayloadPatch(representation), {
       onNone: () => out,
       onSome: (patch) => settle(out, patch),
@@ -477,7 +478,7 @@ function constraintFromChecks(outer: SchemaAST.AST, inner: SchemaAST.AST): Input
     ...present(settled.accept, (accept) => ({ accept })),
     ...formInputOf(outer, inner),
   };
-  const integer = Arr.some(representations, isIntCheck);
+  const integer = Array.some(representations, isIntCheck);
   const min = tighterMin(settled.minimum, inclusiveFrom(settled.exclusiveMinimum, integer, 1));
   const max = tighterMax(settled.maximum, inclusiveFrom(settled.exclusiveMaximum, integer, -1));
   const step = Option.orElse(stepFor(settled.divisor, integer, min), () =>
@@ -504,8 +505,8 @@ function constraintFromChecks(outer: SchemaAST.AST, inner: SchemaAST.AST): Input
  */
 function homogeneousItem(ast: SchemaAST.Arrays): Option.Option<SchemaAST.AST> {
   if (ast.rest.length !== 1) return Option.none();
-  const item = Arr.getUnsafe(ast.rest, 0);
-  return Arr.match(ast.elements, {
+  const item = Array.getUnsafe(ast.rest, 0);
+  return Array.match(ast.elements, {
     onEmpty: () => Option.some(item),
     onNonEmpty: (elements) =>
       elements.length === 1 && elements[0] === item ? Option.some(item) : Option.none(),
@@ -514,8 +515,8 @@ function homogeneousItem(ast: SchemaAST.Arrays): Option.Option<SchemaAST.AST> {
 
 /** Whether an array schema rejects the empty list. */
 const isNonEmptyList = (ast: SchemaAST.Arrays): boolean =>
-  Arr.isReadonlyArrayNonEmpty(ast.elements) ||
-  Arr.some(flattenChecks(ast.checks), (filter) =>
+  Array.isReadonlyArrayNonEmpty(ast.elements) ||
+  Array.some(flattenChecks(ast.checks), (filter) =>
     Option.exists(Option.fromUndefinedOr(filter.annotations?.representation), (representation) =>
       Option.exists(applyPayloadPatch(representation), (patch) => (patch.minlength ?? 0) > 0),
     ),
@@ -573,8 +574,8 @@ function constraintsForType(type: SchemaAST.AST): InputConstraint | InputConstra
 
 /** Build the constraint tree for one object AST node. */
 function constraintsForObjects(ast: SchemaAST.Objects): InputConstraints {
-  return R.fromEntries(
-    Arr.map(
+  return Record.fromEntries(
+    Array.map(
       ast.propertySignatures,
       (ps) => [String(ps.name), constraintsForType(ps.type)] as const,
     ),
@@ -583,8 +584,8 @@ function constraintsForObjects(ast: SchemaAST.Objects): InputConstraints {
 
 /** Deep-merge constraint overrides over a derived tree. */
 function mergeConstraints(base: InputConstraints, overrides: InputConstraints): InputConstraints {
-  const merged = Arr.flatMap(
-    R.keys<string, InputConstraints[string]>(overrides),
+  const merged = Array.flatMap(
+    Record.keys<string, InputConstraints[string]>(overrides),
     (key): Array<readonly [string, InputConstraint | InputConstraints]> => {
       const override = overrides[key];
       if (override === undefined) return [];
@@ -598,7 +599,7 @@ function mergeConstraints(base: InputConstraints, overrides: InputConstraints): 
       return [[key, override]];
     },
   );
-  return { ...base, ...R.fromEntries(merged) };
+  return { ...base, ...Record.fromEntries(merged) };
 }
 
 /**
@@ -630,8 +631,11 @@ export function constraintsFromSchema(
 
 /** Whether any input in the tree is a file input, so its form must post as `multipart/form-data`. */
 export const hasFileInput = (constraints: InputConstraints): boolean =>
-  Arr.some(
-    Arr.filter(R.values<string, InputConstraints[string]>(constraints), P.isNotUndefined),
+  Array.some(
+    Array.filter(
+      Record.values<string, InputConstraints[string]>(constraints),
+      Predicate.isNotUndefined,
+    ),
     (node) => (isLeafConstraint(node) ? node.type === "file" : hasFileInput(node)),
   );
 
@@ -649,11 +653,11 @@ export function constraintAt(constraints: InputConstraints, path: FormPath): Inp
   // Index segments are skipped (a list's items share one constraint). Once a
   // string segment runs past a leaf or off the tree the accumulator is
   // `None`, and stays so for every later segment.
-  return Arr.reduce(
+  return Array.reduce(
     path,
     Option.some<InputConstraint | InputConstraints>(constraints),
     (current, segment) =>
-      P.isNumber(segment)
+      Predicate.isNumber(segment)
         ? current
         : Option.flatMap(current, (node) =>
             isLeafConstraint(node) ? Option.none() : Option.fromUndefinedOr(node[segment]),

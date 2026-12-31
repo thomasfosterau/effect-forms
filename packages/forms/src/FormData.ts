@@ -25,13 +25,13 @@
  * @module effect-forms/FormData
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 import type * as Path from "./Path.ts";
@@ -70,8 +70,8 @@ function readQuotedKey(
   start: number,
 ): Option.Option<{ readonly value: string; readonly end: number }> {
   if (name[start + 1] !== '"') return Option.none();
-  const scanned = Arr.reduce(
-    Arr.fromIterable(name.slice(start + 2)),
+  const scanned = Array.reduce(
+    Array.fromIterable(name.slice(start + 2)),
     { escaped: false, done: false, end: -1 },
     (state, char, offset) => {
       if (state.done) return state;
@@ -94,9 +94,9 @@ function readQuotedKey(
 
 /** Split a field name without discarding literal-key metadata. */
 function fieldTokens(name: string): Array<FieldToken> {
-  const scanned = Arr.reduce(
-    Arr.fromIterable(name),
-    { tokens: Arr.empty<FieldToken>(), buffer: "", inBracket: false, resumeAt: 0 },
+  const scanned = Array.reduce(
+    Array.fromIterable(name),
+    { tokens: Array.empty<FieldToken>(), buffer: "", inBracket: false, resumeAt: 0 },
     (state, char, index) => {
       if (index < state.resumeAt) return state;
       if (char === "[") {
@@ -140,7 +140,7 @@ function fieldTokens(name: string): Array<FieldToken> {
   );
   const tokens = [...scanned.tokens, ...nonEmptyTokens(scanned.buffer)];
   if (tokens.length <= 1) return tokens;
-  const first = Arr.getUnsafe(tokens, 0);
+  const first = Array.getUnsafe(tokens, 0);
   return first.value === "" && !first.quoted ? tokens.slice(1) : tokens;
 }
 
@@ -152,7 +152,7 @@ function fieldTokens(name: string): Array<FieldToken> {
  * `["a","b",""]`.
  */
 export function parseFieldPath(name: string): string[] {
-  return Arr.map(fieldTokens(name), (token) => token.value);
+  return Array.map(fieldTokens(name), (token) => token.value);
 }
 
 const isIndexToken = (token: string): boolean => /^\d+$/.test(token);
@@ -171,7 +171,7 @@ const unsafeTokens: ReadonlyArray<string> = ["__proto__", "constructor", "protot
 
 /** Whether a path may be assigned: no prototype-reaching token. */
 const isSafePath = (tokens: ReadonlyArray<FieldToken>): boolean =>
-  !Arr.some(tokens, (token) => Arr.contains(unsafeTokens, token.value));
+  !Array.some(tokens, (token) => Array.contains(unsafeTokens, token.value));
 
 /** A posted value, or the values of a name posted more than once. */
 class Leaf {
@@ -184,7 +184,7 @@ class Leaf {
  * and its appended (`a[]`) ones.
  */
 class Branch {
-  readonly keyed: Record<string, Slot> = R.empty();
+  readonly keyed: Record<string, Slot> = Record.empty();
   readonly appended: Array<Slot> = [];
   quotedKeys = HashSet.empty<string>();
   preserveGaps = false;
@@ -200,13 +200,13 @@ type Slot = Leaf | Branch;
  */
 function assign(
   root: Branch,
-  tokens: Arr.NonEmptyReadonlyArray<FieldToken>,
+  tokens: Array.NonEmptyReadonlyArray<FieldToken>,
   value: FormDataEntryValue | Blob,
 ): void {
-  const last = Arr.lastNonEmpty(tokens);
-  const node = Arr.reduce(Arr.initNonEmpty(tokens), root, (parent, token): Branch => {
+  const last = Array.lastNonEmpty(tokens);
+  const node = Array.reduce(Array.initNonEmpty(tokens), root, (parent, token): Branch => {
     const appending = token.value === "" && !token.quoted;
-    const existing = appending ? Option.none() : R.get(parent.keyed, token.value);
+    const existing = appending ? Option.none() : Record.get(parent.keyed, token.value);
     if (Option.isSome(existing) && existing.value instanceof Branch) {
       if (parent.preserveGaps || token.quoted) existing.value.preserveGaps = true;
       if (token.quoted) parent.quotedKeys = HashSet.add(parent.quotedKeys, token.value);
@@ -225,7 +225,7 @@ function assign(
     node.appended.push(new Leaf([value]));
     return;
   }
-  const existing = R.get(node.keyed, last.value);
+  const existing = Record.get(node.keyed, last.value);
   if (Option.isSome(existing) && existing.value instanceof Leaf) existing.value.values.push(value);
   else node.keyed[last.value] = new Leaf([value]);
   if (last.quoted) node.quotedKeys = HashSet.add(node.quotedKeys, last.value);
@@ -234,7 +234,7 @@ function assign(
 /** The members of an encoded AST that are objects or arrays: unions flattened, suspensions forced. */
 function containersOf(ast: SchemaAST.AST): Array<SchemaAST.Objects | SchemaAST.Arrays> {
   if (SchemaAST.isSuspend(ast)) return containersOf(SchemaAST.toEncoded(ast.thunk()));
-  if (SchemaAST.isUnion(ast)) return Arr.flatMap(ast.types, containersOf);
+  if (SchemaAST.isUnion(ast)) return Array.flatMap(ast.types, containersOf);
   return SchemaAST.isObjects(ast) || SchemaAST.isArrays(ast) ? [ast] : [];
 }
 
@@ -244,15 +244,15 @@ const encodedChild = (
   token: string,
 ): Option.Option<SchemaAST.AST> =>
   Option.flatMap(encoded, (ast) =>
-    Arr.findFirst(containersOf(ast), (member): Option.Option<SchemaAST.AST> => {
+    Array.findFirst(containersOf(ast), (member): Option.Option<SchemaAST.AST> => {
       if (SchemaAST.isArrays(member)) {
         const positional = token === "" ? undefined : member.elements[Number(token)];
         return Option.fromUndefinedOr(positional ?? member.rest[0] ?? member.elements[0]);
       }
-      return Arr.findFirst(member.propertySignatures, (ps) => String(ps.name) === token).pipe(
+      return Array.findFirst(member.propertySignatures, (ps) => String(ps.name) === token).pipe(
         Option.map((ps) => ps.type),
         Option.orElse(() =>
-          Option.map(Arr.head(member.indexSignatures), (signature) => signature.type),
+          Option.map(Array.head(member.indexSignatures), (signature) => signature.type),
         ),
       );
     }),
@@ -262,21 +262,24 @@ const encodedChild = (
 const expectsRecord = (encoded: Option.Option<SchemaAST.AST>): boolean =>
   Option.exists(encoded, (ast) => {
     const members = containersOf(ast);
-    return Arr.some(members, SchemaAST.isObjects) && !Arr.some(members, SchemaAST.isArrays);
+    return Array.some(members, SchemaAST.isObjects) && !Array.some(members, SchemaAST.isArrays);
   });
 
 /** Whether `value` is what a browser posts for a file input with nothing chosen. */
 const isEmptyFile = (value: FormDataEntryValue | Blob): boolean =>
-  !P.isUndefined(globalThis.File) && value instanceof File && value.name === "" && value.size === 0;
+  !Predicate.isUndefined(globalThis.File) &&
+  value instanceof File &&
+  value.name === "" &&
+  value.size === 0;
 
 /** Whether the schema reads a list here and nothing a single posted value could be. */
 const expectsList = (encoded: Option.Option<SchemaAST.AST>): boolean =>
   Option.exists(encoded, (ast) => {
-    const leaves = Arr.filter(
+    const leaves = Array.filter(
       leavesOf(ast),
       (leaf) => !SchemaAST.isUndefined(leaf) && !SchemaAST.isNull(leaf),
     );
-    return Arr.isReadonlyArrayNonEmpty(leaves) && Arr.every(leaves, SchemaAST.isArrays);
+    return Array.isReadonlyArrayNonEmpty(leaves) && Array.every(leaves, SchemaAST.isArrays);
   });
 
 /** The value of `slot`, or `None` for a file input with nothing chosen. */
@@ -285,9 +288,9 @@ function finaliseSlot(
   encoded: Option.Option<SchemaAST.AST>,
 ): Option.Option<FormBodyValue> {
   if (slot instanceof Branch) return Option.some(finaliseBranch(slot, encoded));
-  const values = Arr.filter(slot.values, (value) => !isEmptyFile(value));
+  const values = Array.filter(slot.values, (value) => !isEmptyFile(value));
   if (expectsList(encoded) || values.length > 1) return Option.some(values);
-  return Arr.head(values);
+  return Array.head(values);
 }
 
 const byIndex = Order.mapInput(Order.Number, ([key]: readonly [string, Slot]) => Number(key));
@@ -299,23 +302,23 @@ const byIndex = Order.mapInput(Order.Number, ([key]: readonly [string, Slot]) =>
  * go last; otherwise the branch becomes an object.
  */
 function finaliseBranch(branch: Branch, encoded: Option.Option<SchemaAST.AST>): FormBodyValue {
-  const keyed = R.toEntries(branch.keyed);
-  const appended = Arr.getSomes(
-    Arr.map(branch.appended, (slot) => finaliseSlot(slot, encodedChild(encoded, ""))),
+  const keyed = Record.toEntries(branch.keyed);
+  const appended = Array.getSomes(
+    Array.map(branch.appended, (slot) => finaliseSlot(slot, encodedChild(encoded, ""))),
   );
   if (
-    Arr.every(keyed, ([key]) => isIndexToken(key) && !HashSet.has(branch.quotedKeys, key)) &&
+    Array.every(keyed, ([key]) => isIndexToken(key) && !HashSet.has(branch.quotedKeys, key)) &&
     !expectsRecord(encoded)
   ) {
-    const items = Arr.sort(
-      Arr.filter(keyed, ([key]) => Number(key) <= maxArrayIndex),
+    const items = Array.sort(
+      Array.filter(keyed, ([key]) => Number(key) <= maxArrayIndex),
       byIndex,
     );
     if (branch.preserveGaps) {
-      const lastIndex = Arr.reduce(items, -1, (last, [key]) => Math.max(last, Number(key)));
+      const lastIndex = Array.reduce(items, -1, (last, [key]) => Math.max(last, Number(key)));
       const sparse: Array<FormBodyValue> = [];
       sparse.length = lastIndex + 1;
-      Arr.forEach(items, ([key, slot]) => {
+      Array.forEach(items, ([key, slot]) => {
         const value = finaliseSlot(slot, encodedChild(encoded, key));
         if (Option.isSome(value)) sparse[Number(key)] = value.value;
       });
@@ -323,8 +326,8 @@ function finaliseBranch(branch: Branch, encoded: Option.Option<SchemaAST.AST>): 
       return sparse;
     }
     return [
-      ...Arr.getSomes(
-        Arr.map(items, ([key, slot]) => finaliseSlot(slot, encodedChild(encoded, key))),
+      ...Array.getSomes(
+        Array.map(items, ([key, slot]) => finaliseSlot(slot, encodedChild(encoded, key))),
       ),
       ...appended,
     ];
@@ -338,19 +341,19 @@ function finaliseRecord(
   appended: ReadonlyArray<FormBodyValue>,
   encoded: Option.Option<SchemaAST.AST>,
 ): FormBodyRecord {
-  const firstFree = Arr.reduce(keyed, 0, (next, [key]) =>
+  const firstFree = Array.reduce(keyed, 0, (next, [key]) =>
     isIndexToken(key) ? Math.max(next, Number(key) + 1) : next,
   );
-  return R.fromEntries([
-    ...Arr.getSomes(
-      Arr.map(keyed, ([key, slot]) =>
+  return Record.fromEntries([
+    ...Array.getSomes(
+      Array.map(keyed, ([key, slot]) =>
         Option.map(
           finaliseSlot(slot, encodedChild(encoded, key)),
           (value) => [key, value] as const,
         ),
       ),
     ),
-    ...Arr.map(appended, (value, i) => [String(firstFree + i), value] as const),
+    ...Array.map(appended, (value, index) => [String(firstFree + index), value] as const),
   ]);
 }
 
@@ -392,41 +395,43 @@ function entriesOf(source: FormBodySource): Iterable<FormBodyEntry> {
  * ```
  */
 export function formDataToObject(source: FormBodySource, schema?: Schema.Top): FormBodyRecord {
-  const root = Arr.reduce(entriesOf(source), new Branch(), (branch, [name, value]) => {
+  const root = Array.reduce(entriesOf(source), new Branch(), (branch, [name, value]) => {
     const tokens = fieldTokens(name);
-    if (Arr.isReadonlyArrayNonEmpty(tokens) && isSafePath(tokens)) assign(branch, tokens, value);
+    if (Array.isReadonlyArrayNonEmpty(tokens) && isSafePath(tokens)) assign(branch, tokens, value);
     return branch;
   });
-  const encoded = Option.map(Option.fromUndefinedOr(schema), (s) => SchemaAST.toEncoded(s.ast));
+  const encoded = Option.map(Option.fromUndefinedOr(schema), (top) => SchemaAST.toEncoded(top.ast));
   return finaliseRecord(
-    R.toEntries(root.keyed),
-    Arr.getSomes(Arr.map(root.appended, (slot) => finaliseSlot(slot, encodedChild(encoded, "")))),
+    Record.toEntries(root.keyed),
+    Array.getSomes(
+      Array.map(root.appended, (slot) => finaliseSlot(slot, encodedChild(encoded, ""))),
+    ),
     encoded,
   );
 }
 
 /** The leaf members of an encoded AST: unions flattened, suspensions forced. */
 function leavesOf(ast: SchemaAST.AST): Array<SchemaAST.AST> {
-  if (SchemaAST.isUnion(ast)) return Arr.flatMap(ast.types, leavesOf);
+  if (SchemaAST.isUnion(ast)) return Array.flatMap(ast.types, leavesOf);
   return SchemaAST.isSuspend(ast) ? leavesOf(SchemaAST.toEncoded(ast.thunk())) : [ast];
 }
 
 /** Whether a string is all the schema reads here, of what a number input can give. */
 const readsOnlyText = (leaves: ReadonlyArray<SchemaAST.AST>): boolean =>
-  Arr.some(leaves, SchemaAST.isString) &&
-  !Arr.some(
+  Array.some(leaves, SchemaAST.isString) &&
+  !Array.some(
     leaves,
     (leaf) =>
       SchemaAST.isNumber(leaf) ||
       SchemaAST.isUnknown(leaf) ||
       SchemaAST.isAny(leaf) ||
-      (SchemaAST.isLiteral(leaf) && P.isNumber(leaf.literal)),
+      (SchemaAST.isLiteral(leaf) && Predicate.isNumber(leaf.literal)),
   );
 
 /** Whether the schema reads a file here, and nothing else a control holds. */
 const readsOnlyFile = (leaves: ReadonlyArray<SchemaAST.AST>): boolean =>
-  Arr.some(leaves, isFile) &&
-  Arr.every(
+  Array.some(leaves, isFile) &&
+  Array.every(
     leaves,
     (leaf) => isFile(leaf) || SchemaAST.isNull(leaf) || SchemaAST.isUndefined(leaf),
   );
@@ -435,25 +440,26 @@ const isFile = (ast: SchemaAST.AST): boolean => {
   const representation = SchemaAST.isDeclaration(ast)
     ? ast.annotations?.["representation"]
     : undefined;
-  return P.hasProperty(representation, "id") && representation.id === "effect/schema/File";
+  return Predicate.hasProperty(representation, "id") && representation.id === "effect/schema/File";
 };
 
 /** What an emptied number input's `null` means under `ast`: `null` where that is allowed, else absent, else blank. */
 const readNull = (ast: SchemaAST.AST): Path.FormValue => {
   const leaves = leavesOf(ast);
   if (
-    Arr.some(
+    Array.some(
       leaves,
       (leaf) => SchemaAST.isNull(leaf) || SchemaAST.isUnknown(leaf) || SchemaAST.isAny(leaf),
     )
   )
     return null;
-  if (ast.context?.isOptional === true || Arr.some(leaves, SchemaAST.isUndefined)) return undefined;
+  if (ast.context?.isOptional === true || Array.some(leaves, SchemaAST.isUndefined))
+    return undefined;
   return readsOnlyText(leaves) ? "" : null;
 };
 
 const isFormList = (value: Path.FormValue): value is ReadonlyArray<Path.FormValue> =>
-  Arr.isArray(value);
+  Array.isArray(value);
 
 const readInput = (
   value: Path.FormValue,
@@ -463,18 +469,19 @@ const readInput = (
   // A blank, or the descriptor of a file sent to a server, is no file.
   if (!isBlob(value) && readsOnlyFile(leavesOf(encoded.value))) return undefined;
   if (value === null) return readNull(encoded.value);
-  if (P.isNumber(value)) return readsOnlyText(leavesOf(encoded.value)) ? String(value) : value;
+  if (Predicate.isNumber(value))
+    return readsOnlyText(leavesOf(encoded.value)) ? String(value) : value;
   if (isFormList(value)) {
-    return Arr.map(value, (item, i) => readInput(item, encodedChild(encoded, String(i))));
+    return Array.map(value, (item, index) => readInput(item, encodedChild(encoded, String(index))));
   }
-  if (!P.isObject(value) || value instanceof Date || isBlob(value)) return value;
-  const read = Arr.map(
-    R.toEntries<string, Path.FormValue>(value),
+  if (!Predicate.isObject(value) || value instanceof Date || isBlob(value)) return value;
+  const read = Array.map(
+    Record.toEntries<string, Path.FormValue>(value),
     ([key, child]) => [key, child, readInput(child, encodedChild(encoded, key))] as const,
   );
   // An absent optional key, not one holding `undefined`, which an exact optional rejects.
-  const kept = Arr.filter(read, ([, child, next]) => next !== undefined || child === undefined);
-  return R.fromEntries(Arr.map(kept, ([key, , next]) => [key, next] as const));
+  const kept = Array.filter(read, ([, child, next]) => next !== undefined || child === undefined);
+  return Record.fromEntries(Array.map(kept, ([key, , next]) => [key, next] as const));
 };
 
 /**
@@ -503,9 +510,10 @@ export function readInputs(data: Path.FormValue, schema: Schema.Top): Path.FormV
 
 /** Whether the schema reads a boolean here, and nothing else a checkbox could leave. */
 const readsOnlyFlag = (ast: SchemaAST.AST): boolean =>
-  Arr.every(
+  Array.every(
     leavesOf(ast),
-    (leaf) => SchemaAST.isBoolean(leaf) || (SchemaAST.isLiteral(leaf) && P.isBoolean(leaf.literal)),
+    (leaf) =>
+      SchemaAST.isBoolean(leaf) || (SchemaAST.isLiteral(leaf) && Predicate.isBoolean(leaf.literal)),
   );
 
 const fillUnticked = (
@@ -516,26 +524,31 @@ const fillUnticked = (
   if (value === undefined) return readsOnlyFlag(encoded.value) ? false : value;
   if (isFormList(value)) {
     // `Array.from` reads the gap an unticked item leaves as `undefined`.
-    return Arr.map(Array.from(value), (item, i) =>
-      fillUnticked(item, encodedChild(encoded, String(i))),
+    return Array.map(globalThis.Array.from(value), (item, index) =>
+      fillUnticked(item, encodedChild(encoded, String(index))),
     );
   }
-  if (!P.isObject(value) || value instanceof Date || isBlob(value)) return value;
-  const posted = R.map(value, (child: Path.FormValue, key) =>
+  if (!Predicate.isObject(value) || value instanceof Date || isBlob(value)) return value;
+  const posted = Record.map(value, (child: Path.FormValue, key) =>
     fillUnticked(child, encodedChild(encoded, key)),
   );
   // Which of several objects a post is can't be told by what it lacks.
   const containers = containersOf(encoded.value);
   const flags = containers.flatMap((ast) =>
     containers.length === 1 && SchemaAST.isObjects(ast)
-      ? Arr.filter(
+      ? Array.filter(
           ast.propertySignatures,
           ({ name, type }) =>
-            !P.hasProperty(value, name) && type.context?.isOptional !== true && readsOnlyFlag(type),
+            !Predicate.hasProperty(value, name) &&
+            type.context?.isOptional !== true &&
+            readsOnlyFlag(type),
         )
       : [],
   );
-  return { ...R.fromEntries(Arr.map(flags, ({ name }) => [String(name), false])), ...posted };
+  return {
+    ...Record.fromEntries(Array.map(flags, ({ name }) => [String(name), false])),
+    ...posted,
+  };
 };
 
 /**
@@ -557,7 +570,7 @@ export function readUnticked(data: Path.FormValue, schema: Schema.Top): Path.For
 
 /** Whether a value is a `Blob` (a `File` is one), including runtimes without a global `Blob`. */
 const isBlob = (value: Path.FormValue): value is Blob =>
-  !P.isUndefined(globalThis.Blob) && value instanceof Blob;
+  !Predicate.isUndefined(globalThis.Blob) && value instanceof Blob;
 
 /** Encode a `Date` as its UTC calendar day, or `None` for an invalid `Date`. */
 const encodeDate = (value: Date): Option.Option<string> => {
@@ -583,11 +596,16 @@ function appendEntries(out: Array<FormBodyEntry>, key: string, value: Path.FormV
   } else if (value instanceof Date) {
     const encoded = encodeDate(value);
     if (Option.isSome(encoded)) out.push([key, encoded.value]);
-  } else if (Array.isArray(value)) {
-    value.forEach((item, i) => appendEntries(out, `${key}[${i}]`, item));
-  } else if (P.isObject(value)) {
+  } else if (globalThis.Array.isArray(value)) {
+    value.forEach((item, index) => appendEntries(out, `${key}[${index}]`, item));
+  } else if (Predicate.isObject(value)) {
     appendFields(out, value, key);
-  } else if (P.isString(value) || P.isNumber(value) || P.isBoolean(value) || P.isBigInt(value)) {
+  } else if (
+    Predicate.isString(value) ||
+    Predicate.isNumber(value) ||
+    Predicate.isBoolean(value) ||
+    Predicate.isBigInt(value)
+  ) {
     out.push([key, String(value)]);
   }
 }
@@ -595,17 +613,21 @@ function appendEntries(out: Array<FormBodyEntry>, key: string, value: Path.FormV
 /** Append an object's own enumerable fields to `out`. */
 function appendFields(
   out: Array<FormBodyEntry>,
-  data: R.ReadonlyRecord<string, Path.FormValue>,
+  data: Record.ReadonlyRecord<string, Path.FormValue>,
   prefix: string,
 ): void {
-  Arr.forEach(R.toEntries(data), ([key, value]) =>
-    appendEntries(out, appendKey(prefix, key, Array.isArray(value) || needsQuotedKey(key)), value),
+  Array.forEach(Record.toEntries(data), ([key, value]) =>
+    appendEntries(
+      out,
+      appendKey(prefix, key, globalThis.Array.isArray(value) || needsQuotedKey(key)),
+      value,
+    ),
   );
 }
 
 /** Quote an already-parsed prefix when the value at it is an array. */
 const quotePrefix = (prefix: string): string =>
-  Arr.map(fieldTokens(prefix), (token) =>
+  Array.map(fieldTokens(prefix), (token) =>
     token.value === "" && !token.quoted
       ? "[]"
       : !token.quoted && isIndexToken(token.value)
@@ -616,8 +638,9 @@ const quotePrefix = (prefix: string): string =>
 /** Flatten `data` into form-body entries, `Blob` / `File` leaves included. */
 function toBodyEntries(data: Path.FormValue, prefix: string): Array<FormBodyEntry> {
   const out: Array<FormBodyEntry> = [];
-  if (prefix) appendEntries(out, Array.isArray(data) ? quotePrefix(prefix) : prefix, data);
-  else if (P.isObject(data)) appendFields(out, data, "");
+  if (prefix)
+    appendEntries(out, globalThis.Array.isArray(data) ? quotePrefix(prefix) : prefix, data);
+  else if (Predicate.isObject(data)) appendFields(out, data, "");
   return out;
 }
 
@@ -640,7 +663,7 @@ export function toEntries(data: Path.FormValue, prefix = ""): Array<FormBodyEntr
 /** Serialise a nested form value into a {@link FormData} body for submission. */
 export function encode(data: Path.FormValue): FormData {
   const formData = new FormData();
-  Arr.forEach(toEntries(data), ([key, value]) => formData.append(key, value));
+  Array.forEach(toEntries(data), ([key, value]) => formData.append(key, value));
   return formData;
 }
 

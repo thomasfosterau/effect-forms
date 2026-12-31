@@ -7,8 +7,8 @@
  */
 
 import { Errors, FormData as FormBody, Issues, Path, Validate } from "@thomasfosterau/effect-forms";
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type { Attachment } from "svelte/attachments";
 
@@ -20,7 +20,7 @@ export type StandardSchema<Input, Output> = Pick<
 
 /** Whether `value` is a posted form, which SvelteKit builds of nothing but form values. */
 const isRecord = (value: unknown): value is { readonly [key: string]: Path.FormValue } =>
-  P.isObject(value);
+  Predicate.isObject(value);
 
 /** One submission of a {@link RemoteForm}: `submit` answers whether the server accepted it. */
 export interface RemoteSubmission {
@@ -65,7 +65,7 @@ type FieldNode = { as(type: RemoteInput): { readonly name: string } } & {
 };
 
 /** Whether `value` is a field: SvelteKit's proxy answers one for any path, so there is nothing to check. */
-const isField = (value: unknown): value is FieldNode => P.isObjectKeyword(value);
+const isField = (value: unknown): value is FieldNode => Predicate.isObjectKeyword(value);
 
 /** The name SvelteKit reads the field at `path` from, for an input that posts `type`. */
 export const remoteName = (
@@ -74,7 +74,7 @@ export const remoteName = (
   type: RemoteInput,
 ): string =>
   isField(fields)
-    ? Arr.reduce<string | number, FieldNode>(
+    ? Array.reduce<string | number, FieldNode>(
         path,
         fields,
         (node, segment) => node[segment] ?? node,
@@ -95,7 +95,7 @@ export const remoteId = (remote: RemoteForm): string =>
 export function withPosted<A>(data: A, remote: RemoteForm): A;
 export function withPosted(data: Path.FormValue, remote: RemoteForm): Path.FormValue {
   const posted = remote.fields.value();
-  return P.isObject(data) && P.isObject(posted) ? { ...data, ...posted } : data;
+  return Predicate.isObject(data) && Predicate.isObject(posted) ? { ...data, ...posted } : data;
 }
 
 /** The error tree of `remote`'s messages, or none. */

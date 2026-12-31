@@ -6,9 +6,9 @@
  * driven as an enhanced page. Integration tests: the real component, store and
  * action over a stubbed `$app/forms`.
  */
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { enhanced } from "./app-forms.stub.ts";
@@ -46,7 +46,7 @@ const visible = () =>
   );
 
 const fill = (values: Readonly<Record<string, string>>) =>
-  R.toEntries(values).forEach(([name, value]) => {
+  Record.toEntries(values).forEach(([name, value]) => {
     const input = inputOf(name);
     input.value = value;
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -60,10 +60,11 @@ const messageOf = (name: string) =>
 const post = async (values: Readonly<Record<string, string>>) => {
   fill(values);
   // The form has no file input, so its text entries are the whole of its body.
-  const entries = Arr.filter([...new FormData(formElement())], (entry): entry is [string, string] =>
-    P.isString(entry[1]),
+  const entries = Array.filter(
+    [...new FormData(formElement())],
+    (entry): entry is [string, string] => Predicate.isString(entry[1]),
   );
-  const answer = await actions.default(requestEvent(postRequest(R.fromEntries(entries)), {}));
+  const answer = await actions.default(requestEvent(postRequest(Record.fromEntries(entries)), {}));
   const isFailure = "status" in answer;
   visit({ form: isFailure ? answer.data : answer });
   return isFailure ? answer.status : 200;
@@ -127,7 +128,7 @@ const submit = async () => {
   });
   await new Promise((resolve) => setTimeout(resolve, 0));
   flushSync();
-  return Arr.isReadonlyArrayNonEmpty(cancel.mock.calls);
+  return Array.isReadonlyArrayNonEmpty(cancel.mock.calls);
 };
 
 describe("the same form enhanced", () => {

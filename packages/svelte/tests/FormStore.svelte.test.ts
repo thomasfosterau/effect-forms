@@ -23,7 +23,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { flushSync } from "svelte";
 import { afterEach, assert, describe, expect, it, vi } from "vite-plus/test";
@@ -37,7 +37,7 @@ const ActionForm = Schema.Struct({ title: Schema.String });
 /** The posted `title`, which the form's text input always sends as a string. */
 const titleOf = (body: FormData): string => {
   const title = body.get("title");
-  assert(P.isString(title), "expected a string title in the posted body");
+  assert(Predicate.isString(title), "expected a string title in the posted body");
   return title;
 };
 
@@ -132,8 +132,8 @@ describe("enhanced submit — clicked-button submitter", () => {
     const store = createForm(
       { schema: ActionForm, defaults: { title: "" } },
       {
-        onSubmit: ({ submitter: s }) => {
-          submitters.push(s);
+        onSubmit: ({ submitter }) => {
+          submitters.push(submitter);
           resolveOnSubmit();
         },
         submit: async () => success(makeFormState({ title: "" })),
@@ -162,8 +162,8 @@ describe("auto-submit — no submitter", () => {
       { schema: ActionForm, defaults: { title: "" } },
       {
         mode: { validation: "onBlur", autoSubmit: true },
-        onSubmit: ({ submitter: s }) => {
-          submitters.push(s);
+        onSubmit: ({ submitter }) => {
+          submitters.push(submitter);
         },
         submit: async (body) => {
           bodies.push(body);
@@ -181,7 +181,7 @@ describe("auto-submit — no submitter", () => {
     // A bound input writes `data` directly (not through `set`), which is the
     // change taint detection observes.
     store.data = { ...store.data, title: "changed" };
-    store.handleBlur((o) => o.key("title"));
+    store.handleBlur((lens) => lens.key("title"));
     await done;
 
     expect(bodies).toHaveLength(1);
@@ -346,11 +346,11 @@ describe("set on the deeply-proxied store data", () => {
       schema: Schema.Struct({ title: Schema.optional(Schema.String) }),
       defaults: { title: "" },
     });
-    expect(() => store.set((o) => o.key("title"), "typed")).not.toThrow();
-    expect(store.get((o) => o.key("title"))).toBe("typed");
-    expect(store.isDirtyAt((o) => o.key("title"))).toBe(true);
-    expect(() => store.set((o) => o.key("title"), "typed more")).not.toThrow();
-    expect(store.get((o) => o.key("title"))).toBe("typed more");
+    expect(() => store.set((lens) => lens.key("title"), "typed")).not.toThrow();
+    expect(store.get((lens) => lens.key("title"))).toBe("typed");
+    expect(store.isDirtyAt((lens) => lens.key("title"))).toBe(true);
+    expect(() => store.set((lens) => lens.key("title"), "typed more")).not.toThrow();
+    expect(store.get((lens) => lens.key("title"))).toBe("typed more");
   });
 });
 
@@ -401,7 +401,7 @@ describe("enhance — change listeners and teardown", () => {
     const action = store.enhance(mount());
     flushSync();
 
-    store.set((o) => o.key("title"), "Hello");
+    store.set((lens) => lens.key("title"), "Hello");
     flushSync();
     expect(seen).toEqual(["title"]);
 
@@ -415,8 +415,8 @@ describe("enhance — change listeners and teardown", () => {
       { schema: ActionForm, defaults: { title: "" } },
       {
         listeners: { onChange: ({ path }) => seen.push(String(path)) },
-        validators: (o) => [
-          Validate.on(o.key("title"), {
+        validators: (lens) => [
+          Validate.on(lens.key("title"), {
             onChange: (title) => {
               validated.push(title);
               return undefined;
@@ -454,7 +454,7 @@ describe("enhance — change listeners and teardown", () => {
     flushSync();
     action.destroy();
 
-    store.set((o) => o.key("title"), "Hello");
+    store.set((lens) => lens.key("title"), "Hello");
     flushSync();
     // Keep the detached form from attempting a native navigation.
     node.addEventListener("submit", (event) => event.preventDefault());
@@ -494,39 +494,39 @@ describe("builder refineEffect — runs on decoded values", () => {
   it("hands the refinement the decoded value, as the server path does", async () => {
     seen.length = 0;
     const store = createForm(builder);
-    store.set((o) => o.key("age"), "42");
+    store.set((lens) => lens.key("age"), "42");
     store.validate();
     await settled(store);
 
     expect(seen).toEqual([42]);
-    expect(store.errorsAt((o) => o.key("age"))).toEqual([]);
+    expect(store.errorsAt((lens) => lens.key("age"))).toEqual([]);
     expect(store.isValid).toBe(true);
   });
 
   it("skips the refinement when the values don't decode (the field errors report that)", async () => {
     seen.length = 0;
     const store = createForm(builder);
-    store.set((o) => o.key("age"), "not a number");
+    store.set((lens) => lens.key("age"), "not a number");
     store.validate();
     await settled(store);
 
     expect(seen).toEqual([]);
-    expect(store.errorsAt((o) => o.key("age"))).not.toContain("must be the number 42");
+    expect(store.errorsAt((lens) => lens.key("age"))).not.toContain("must be the number 42");
     expect(store.isValid).toBe(false);
   });
 
   it("clears a previous run's refinement errors once the values stop decoding", async () => {
     seen.length = 0;
     const store = createForm(builder);
-    store.set((o) => o.key("age"), "7");
+    store.set((lens) => lens.key("age"), "7");
     store.validate();
     await settled(store);
-    expect(store.errorsAt((o) => o.key("age"))).toEqual(["must be the number 42"]);
+    expect(store.errorsAt((lens) => lens.key("age"))).toEqual(["must be the number 42"]);
 
-    store.set((o) => o.key("age"), "oops");
+    store.set((lens) => lens.key("age"), "oops");
     store.validate();
     await settled(store);
-    expect(store.errorsAt((o) => o.key("age"))).not.toContain("must be the number 42");
+    expect(store.errorsAt((lens) => lens.key("age"))).not.toContain("must be the number 42");
   });
 });
 
@@ -539,22 +539,22 @@ const makeTagsStore = () =>
 describe("move — reorders an array field, carrying per-index state", () => {
   it("moves the item and its touched flag to the new index", () => {
     const store = makeTagsStore();
-    store.setTouched((o) => o.key("tags").at(0));
-    store.move((o) => o.key("tags"), 0, 2);
-    expect(store.get((o) => o.key("tags"))).toEqual(["b", "c", "a"]);
-    expect(store.isTouchedAt((o) => o.key("tags").at(2))).toBe(true);
-    expect(store.isTouchedAt((o) => o.key("tags").at(0))).toBe(false);
-    expect(store.isDirtyAt((o) => o.key("tags"))).toBe(true);
+    store.setTouched((lens) => lens.key("tags").at(0));
+    store.move((lens) => lens.key("tags"), 0, 2);
+    expect(store.get((lens) => lens.key("tags"))).toEqual(["b", "c", "a"]);
+    expect(store.isTouchedAt((lens) => lens.key("tags").at(2))).toBe(true);
+    expect(store.isTouchedAt((lens) => lens.key("tags").at(0))).toBe(false);
+    expect(store.isDirtyAt((lens) => lens.key("tags"))).toBe(true);
   });
 
   it("ignores an out-of-range or no-op move", () => {
     const store = makeTagsStore();
-    store.move((o) => o.key("tags"), 0, 3);
-    store.move((o) => o.key("tags"), -1, 1);
-    store.move((o) => o.key("tags"), 1, 1);
-    store.move((o) => o.key("tags"), 0, -1);
-    expect(store.get((o) => o.key("tags"))).toEqual(["a", "b", "c"]);
-    expect(store.isDirtyAt((o) => o.key("tags"))).toBe(false);
+    store.move((lens) => lens.key("tags"), 0, 3);
+    store.move((lens) => lens.key("tags"), -1, 1);
+    store.move((lens) => lens.key("tags"), 1, 1);
+    store.move((lens) => lens.key("tags"), 0, -1);
+    expect(store.get((lens) => lens.key("tags"))).toEqual(["a", "b", "c"]);
+    expect(store.isDirtyAt((lens) => lens.key("tags"))).toBe(false);
   });
 });
 // ── Typed focuses: the store's path-taking API takes `Focus`es ─────
@@ -581,21 +581,21 @@ describe("focus reads and writes through the deep $state proxy", () => {
     store.set(name, "Grace");
     expect(store.data.author.name).toBe("Grace");
     expect(store.isDirtyAt(name)).toBe(true);
-    store.set((o) => o.key("links").at(0).key("url"), "https://a.example");
+    store.set((lens) => lens.key("links").at(0).key("url"), "https://a.example");
     expect(store.data.links).toEqual([{ url: "https://a.example" }]);
     // Writing a fresh tree must not throw on the proxied containers it copies.
-    expect(() => store.set((o) => o.key("tags").at(1), "z")).not.toThrow();
+    expect(() => store.set((lens) => lens.key("tags").at(1), "z")).not.toThrow();
     expect(store.data.tags).toEqual(["a", "z"]);
   });
 
   it("leaves the data unchanged where an optional focus finds nothing", () => {
     const store = makePostStore();
-    store.set((o) => o.key("tags").at(5), "never");
-    store.set((o) => o.key("editor").defined().key("name"), "never");
+    store.set((lens) => lens.key("tags").at(5), "never");
+    store.set((lens) => lens.key("editor").defined().key("name"), "never");
     expect(store.data.tags).toEqual(["a", "b"]);
     expect(store.data.editor).toBeUndefined();
-    expect(store.getOption((o) => o.key("tags").at(5))).toEqual(Option.none());
-    expect(store.getOption((o) => o.key("tags").at(0))).toEqual(Option.some("a"));
+    expect(store.getOption((lens) => lens.key("tags").at(5))).toEqual(Option.none());
+    expect(store.getOption((lens) => lens.key("tags").at(0))).toEqual(Option.some("a"));
   });
 });
 
@@ -605,7 +605,7 @@ describe("field handles over focuses", () => {
       schema: Schema.Struct({ author: Schema.Struct({ name: Schema.NonEmptyString }) }),
       defaults: { author: { name: "Ada" } },
     });
-    const name = store.field((o) => o.key("author").key("name"));
+    const name = store.field((lens) => lens.key("author").key("name"));
     expect(name.name).toBe("author.name");
     expect(name.value).toBe("Ada");
     name.value = "";
@@ -613,7 +613,7 @@ describe("field handles over focuses", () => {
     store.validate();
     expect(name.errors.length).toBeGreaterThan(0);
     expect(name.meta.isDirty).toBe(true);
-    expect(name.constraints).toEqual(store.constraintAt((o) => o.key("author").key("name")));
+    expect(name.constraints).toEqual(store.constraintAt((lens) => lens.key("author").key("name")));
     name.handleBlur();
     expect(name.meta.isBlurred).toBe(true);
     expect(name.meta.isTouched).toBe(true);
@@ -621,8 +621,8 @@ describe("field handles over focuses", () => {
 
   it("handles an array item through an optional focus with a fallback", () => {
     const store = makePostStore();
-    const second = store.field((o) => o.key("tags").at(1).orElse(""));
-    const missing = store.field((o) => o.key("tags").at(9).orElse(""));
+    const second = store.field((lens) => lens.key("tags").at(1).orElse(""));
+    const missing = store.field((lens) => lens.key("tags").at(9).orElse(""));
     expect(second.name).toBe("tags[1]");
     expect(second.value).toBe("b");
     expect(missing.value).toBe("");
@@ -648,10 +648,10 @@ describe("error access through focuses", () => {
 
   it("reads nested, array-item, array-level and form-level messages", () => {
     const store = hydrated();
-    expect(store.errorsAt((o) => o.key("author").key("name"))).toEqual(["Required"]);
-    expect(store.errorsAt((o) => o.key("tags").at(1))).toEqual(["Too short"]);
-    expect(store.errorsAt((o) => o.key("tags"))).toEqual(["Too few"]);
-    expect(store.errorsAt((o) => o.key("title"))).toEqual([]);
+    expect(store.errorsAt((lens) => lens.key("author").key("name"))).toEqual(["Required"]);
+    expect(store.errorsAt((lens) => lens.key("tags").at(1))).toEqual(["Too short"]);
+    expect(store.errorsAt((lens) => lens.key("tags"))).toEqual(["Too few"]);
+    expect(store.errorsAt((lens) => lens.key("title"))).toEqual([]);
     expect(store.formErrors).toEqual(["Form-level"]);
     expect(store.errors).toEqual(errors);
     expect(store.serverErrors).toEqual(errors);
@@ -661,15 +661,15 @@ describe("error access through focuses", () => {
   it("summarises a section's messages", () => {
     const store = hydrated();
     // An integer key orders first in a JS object, so compare as a set.
-    const under = store.errorsUnder((o) => o.key("tags"));
+    const under = store.errorsUnder((lens) => lens.key("tags"));
     expect(under).toHaveLength(2);
     expect(under).toContainEqual({ path: [], message: "Too few" });
     expect(under).toContainEqual({ path: [1], message: "Too short" });
-    expect(store.hasErrorsAt((o) => o.key("author"))).toBe(true);
-    expect(store.hasErrorsAt((o) => o.key("title"))).toBe(false);
-    expect(store.visibleErrorsAt((o) => o.key("author").key("name"))).toEqual(["Required"]);
-    expect(store.isValidatingAt((o) => o.key("title"))).toBe(false);
-    expect(store.validateField((o) => o.key("author").key("name"))).toEqual([]);
+    expect(store.hasErrorsAt((lens) => lens.key("author"))).toBe(true);
+    expect(store.hasErrorsAt((lens) => lens.key("title"))).toBe(false);
+    expect(store.visibleErrorsAt((lens) => lens.key("author").key("name"))).toEqual(["Required"]);
+    expect(store.isValidatingAt((lens) => lens.key("title"))).toBe(false);
+    expect(store.validateField((lens) => lens.key("author").key("name"))).toEqual([]);
   });
 });
 
@@ -694,8 +694,8 @@ describe("array mutators over a focus", () => {
 
   it("derives a schema blank for an array's items", () => {
     const store = makePostStore();
-    expect(store.blankItemAt((o) => o.key("tags"))).toBe("");
-    expect(store.blankItemAt((o) => o.key("links"))).toEqual({ url: "" });
+    expect(store.blankItemAt((lens) => lens.key("tags"))).toBe("");
+    expect(store.blankItemAt((lens) => lens.key("links"))).toEqual({ url: "" });
   });
 });
 
@@ -705,8 +705,8 @@ describe("validators bound to focuses", () => {
     const store = createForm(
       { schema: Post, defaults: { title: "", author: { name: "" }, tags: [], links: [] } },
       {
-        validators: (o) => [
-          Validate.on(o.key("title"), {
+        validators: (lens) => [
+          Validate.on(lens.key("title"), {
             onChange: (title) => {
               seen.push(title);
               return title.length >= 3 || "At least 3 characters";
@@ -715,17 +715,17 @@ describe("validators bound to focuses", () => {
         ],
       },
     );
-    store.set((o) => o.key("title"), "ab");
+    store.set((lens) => lens.key("title"), "ab");
     expect(seen).toEqual(["ab"]);
-    expect(store.errorsAt((o) => o.key("title"))).toEqual(["At least 3 characters"]);
-    store.set((o) => o.key("title"), "abc");
-    expect(store.errorsAt((o) => o.key("title"))).toEqual([]);
+    expect(store.errorsAt((lens) => lens.key("title"))).toEqual(["At least 3 characters"]);
+    store.set((lens) => lens.key("title"), "abc");
+    expect(store.errorsAt((lens) => lens.key("title"))).toEqual([]);
 
-    store.setFieldValidators((o) => o.key("author").key("name"), {
+    store.setFieldValidators((lens) => lens.key("author").key("name"), {
       onBlur: (name) => name !== "" || "Required",
     });
-    store.handleBlur((o) => o.key("author").key("name"));
-    expect(store.errorsAt((o) => o.key("author").key("name"))).toEqual(["Required"]);
+    store.handleBlur((lens) => lens.key("author").key("name"));
+    expect(store.errorsAt((lens) => lens.key("author").key("name"))).toEqual(["Required"]);
   });
 });
 
@@ -743,13 +743,13 @@ describe("a mounted form handles each change once", () => {
     const action = store.enhance(mount());
     flushSync();
 
-    store.set((o) => o.key("title"), "ab");
+    store.set((lens) => lens.key("title"), "ab");
     flushSync();
-    expect(store.visibleErrorsAt((o) => o.key("title"))).toHaveLength(1);
+    expect(store.visibleErrorsAt((lens) => lens.key("title"))).toHaveLength(1);
 
     store.data = { ...store.data, title: "abc" };
     flushSync();
-    expect(store.visibleErrorsAt((o) => o.key("title"))).toEqual([]);
+    expect(store.visibleErrorsAt((lens) => lens.key("title"))).toEqual([]);
     expect(store.isValid).toBe(true);
 
     action.destroy();
@@ -760,17 +760,17 @@ describe("a mounted form handles each change once", () => {
       { schema: rowsForm, defaults: { title: "", rows: [] } },
       {
         mode: { validation: "onChange" },
-        validators: (o) => [
-          Validate.on(o.key("title"), { onChange: (title) => title !== "taken" || "Taken" }),
+        validators: (lens) => [
+          Validate.on(lens.key("title"), { onChange: (title) => title !== "taken" || "Taken" }),
         ],
       },
     );
     const action = store.enhance(mount());
     flushSync();
 
-    store.set((o) => o.key("title"), "taken");
+    store.set((lens) => lens.key("title"), "taken");
     flushSync();
-    expect(store.visibleErrorsAt((o) => o.key("title"))).toEqual(["Taken"]);
+    expect(store.visibleErrorsAt((lens) => lens.key("title"))).toEqual(["Taken"]);
 
     action.destroy();
   });
@@ -786,9 +786,9 @@ describe("a mounted form handles each change once", () => {
     const action = store.enhance(mount());
     flushSync();
 
-    store.insertItem((o) => o.key("rows"), 0, { name: "z" });
+    store.insertItem((lens) => lens.key("rows"), 0, { name: "z" });
     flushSync();
-    expect(store.errorsUnder((o) => o.key("rows"))).toEqual([
+    expect(store.errorsUnder((lens) => lens.key("rows"))).toEqual([
       { path: [2, "name"], message: "Taken" },
     ]);
 
@@ -818,8 +818,8 @@ describe("the validators' layer", () => {
       { schema: Schema.Struct({ username: Schema.String }), defaults: { username: "" } },
       {
         layer,
-        validators: (o) => [
-          Validate.on(o.key("username"), {
+        validators: (lens) => [
+          Validate.on(lens.key("username"), {
             onChangeAsync: (name) =>
               Effect.flatMap(Usernames, (usernames) =>
                 Effect.map(usernames.isTaken(name), (taken) => (taken ? "Taken" : undefined)),
@@ -836,18 +836,22 @@ describe("the validators' layer", () => {
     const log: Array<string> = [];
     const { store, enhance } = mountForm((name) => Effect.succeed(name === "ada"), log);
     const first = enhance();
-    store.set((o) => o.key("username"), "ada");
-    await vi.waitFor(() => expect(store.errorsAt((o) => o.key("username"))).toEqual(["Taken"]));
-    store.set((o) => o.key("username"), "grace");
-    await vi.waitFor(() => expect(store.errorsAt((o) => o.key("username"))).toEqual([]));
+    store.set((lens) => lens.key("username"), "ada");
+    await vi.waitFor(() =>
+      expect(store.errorsAt((lens) => lens.key("username"))).toEqual(["Taken"]),
+    );
+    store.set((lens) => lens.key("username"), "grace");
+    await vi.waitFor(() => expect(store.errorsAt((lens) => lens.key("username"))).toEqual([]));
     expect(log).toEqual(["built"]);
 
     first.destroy();
     await vi.waitFor(() => expect(log).toEqual(["built", "released"]));
 
     const second = enhance();
-    store.set((o) => o.key("username"), "ada");
-    await vi.waitFor(() => expect(store.errorsAt((o) => o.key("username"))).toEqual(["Taken"]));
+    store.set((lens) => lens.key("username"), "ada");
+    await vi.waitFor(() =>
+      expect(store.errorsAt((lens) => lens.key("username"))).toEqual(["Taken"]),
+    );
     second.destroy();
     await vi.waitFor(() => expect(log).toEqual(["built", "released", "built", "released"]));
   });
@@ -868,7 +872,7 @@ describe("the validators' layer", () => {
       log,
     );
     const action = enhance();
-    store.set((o) => o.key("username"), "ada");
+    store.set((lens) => lens.key("username"), "ada");
     await vi.waitFor(() => expect(log).toEqual(["built", "checking"]));
 
     action.destroy();

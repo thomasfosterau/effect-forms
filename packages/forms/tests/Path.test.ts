@@ -154,16 +154,19 @@ describe("Path index maps", () => {
     expect(map(3)).toEqual(Option.some(3));
   });
 
-  it.prop("swapAt is its own inverse", [index, index, index], ([a, b, i]) => {
-    const map = swapAt(a, b);
-    assert.deepStrictEqual(Option.flatMap(map(i), map), Option.some(i));
+  it.prop("swapAt is its own inverse", [index, index, index], ([first, second, position]) => {
+    const map = swapAt(first, second);
+    assert.deepStrictEqual(Option.flatMap(map(position), map), Option.some(position));
   });
 
   it.prop(
     "moveAt reverses when the indices are swapped back",
     [index, index, index],
-    ([from, to, i]) => {
-      assert.deepStrictEqual(Option.flatMap(moveAt(from, to)(i), moveAt(to, from)), Option.some(i));
+    ([from, to, position]) => {
+      assert.deepStrictEqual(
+        Option.flatMap(moveAt(from, to)(position), moveAt(to, from)),
+        Option.some(position),
+      );
     },
   );
 

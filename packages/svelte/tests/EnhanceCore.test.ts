@@ -1,4 +1,4 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { FormData as FormBody, Result, State } from "@thomasfosterau/effect-forms";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -17,7 +17,7 @@ const makeFormState = State.make;
 const sparse = <A>(length: number, entries: ReadonlyArray<readonly [number, A]>): Array<A> => {
   const values: Array<A> = [];
   values.length = length;
-  Arr.forEach(entries, ([index, value]) => {
+  Array.forEach(entries, ([index, value]) => {
     values[index] = value;
   });
   return values;

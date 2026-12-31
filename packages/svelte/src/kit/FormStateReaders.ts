@@ -22,11 +22,11 @@
  */
 
 import { Errors, type Focus, type Issues, Path } from "@thomasfosterau/effect-forms";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import { flow } from "effect/Function";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 
 /**
@@ -96,11 +96,14 @@ const decodePosted = Schema.decodeUnknownOption(PostedTree);
 
 /** Whether a posted node is an array of children. */
 const isList = (value: Path.FormValue): value is ReadonlyArray<Path.FormValue> =>
-  Arr.isArray(value);
+  Array.isArray(value);
 
 /** Whether a posted node is a record of children (a `Date` or `Blob` leaf is an object, but not one). */
 const isRecord = (value: Path.FormValue): value is { readonly [key: string]: Path.FormValue } =>
-  P.isReadonlyObject(value) && !isList(value) && !P.isDate(value) && !Path.isBlob(value);
+  Predicate.isReadonlyObject(value) &&
+  !isList(value) &&
+  !Predicate.isDate(value) &&
+  !Path.isBlob(value);
 
 /**
  * Every leaf of a posted value tree, keyed by its flat field name under
@@ -110,15 +113,17 @@ const isRecord = (value: Path.FormValue): value is { readonly [key: string]: Pat
  * `[object File]`.
  */
 const postedLeaves = (value: Path.FormValue, prefix: Issues.FormPath): Array<[string, string]> => {
-  if (P.isNullish(value)) return [];
+  if (Predicate.isNullish(value)) return [];
   if (isList(value)) {
-    return Arr.flatMap(value, (item, i) => postedLeaves(item, [...prefix, i]));
+    return Array.flatMap(value, (item, index) => postedLeaves(item, [...prefix, index]));
   }
   if (isRecord(value)) {
-    return Arr.flatMap(R.toEntries(value), ([key, item]) => postedLeaves(item, [...prefix, key]));
+    return Array.flatMap(Record.toEntries(value), ([key, item]) =>
+      postedLeaves(item, [...prefix, key]),
+    );
   }
   if (Path.isBlob(value)) return [];
-  return [[Path.toString(prefix), P.isString(value) ? value : String(value)]];
+  return [[Path.toString(prefix), Predicate.isString(value) ? value : String(value)]];
 };
 
 /**
@@ -135,7 +140,7 @@ const postedLeaves = (value: Path.FormValue, prefix: Issues.FormPath): Array<[st
 const carriedState = ({ form: state }: typeof CarriedForm.Type): ActionFormState => {
   const carried: { -readonly [K in keyof ActionFormState]: ActionFormState[K] } = {};
   const data = Option.filter(decodePosted(state.data), isRecord);
-  if (Option.isSome(data)) carried.data = R.fromEntries(postedLeaves(data.value, []));
+  if (Option.isSome(data)) carried.data = Record.fromEntries(postedLeaves(data.value, []));
   const errors = decodeErrors(state.errors);
   if (Option.isSome(errors)) carried.errors = errors.value;
   return carried;
@@ -190,7 +195,7 @@ export const valueOf = (
   Option.getOrElse(
     Option.flatMap(state, ({ data }) =>
       Option.flatMap(Option.fromUndefinedOr(data), (posted) =>
-        R.get(posted, Path.toString(field.path)),
+        Record.get(posted, Path.toString(field.path)),
       ),
     ),
     () => fallback,

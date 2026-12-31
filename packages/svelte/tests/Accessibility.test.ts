@@ -6,7 +6,7 @@
  */
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { Result, State } from "@thomasfosterau/effect-forms";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { flushSync, hydrate, mount, tick, unmount } from "svelte";
 import { afterEach, assert, describe, expect, it, vi } from "vite-plus/test";
 import { createServer } from "vite-plus";
@@ -49,7 +49,7 @@ const mountForm = (options: NonNullable<SignupProps["options"]> = {}) => {
     this: HTMLElement,
     arg,
   ) {
-    scrolls.push({ id: this.id, behavior: P.isObject(arg) ? arg.behavior : arg });
+    scrolls.push({ id: this.id, behavior: Predicate.isObject(arg) ? arg.behavior : arg });
   });
   const component = mount(Signup, {
     target: document.body,
@@ -91,7 +91,7 @@ describe("field attributes", () => {
     await tick();
     expect(name.getAttribute("aria-invalid")).toBe("true");
     expect(document.getElementById("signup-author.name-errors")?.textContent).toBe("Too short");
-    store.field((o) => o.key("author").key("name")).value = "Ada";
+    store.field((lens) => lens.key("author").key("name")).value = "Ada";
     await tick();
     expect(name.hasAttribute("aria-invalid")).toBe(false);
   });
@@ -104,7 +104,7 @@ describe("field attributes", () => {
   it("marks a field blurred through the spread handler", () => {
     const { store } = mountForm({ mode: { validation: "onBlur" } });
     inputOf("email").dispatchEvent(new FocusEvent("blur"));
-    expect(store.field((o) => o.key("email")).meta).toMatchObject({
+    expect(store.field((lens) => lens.key("email")).meta).toMatchObject({
       isBlurred: true,
       status: "Invalid",
     });
@@ -118,7 +118,7 @@ describe("a failed submission", () => {
     await focused("signup-email");
     expect(scrolls).toEqual([{ id: "signup-email", behavior: "auto" }]);
     const links = [...document.querySelectorAll("a")];
-    expect(links.map((a) => [a.getAttribute("href"), a.textContent])).toEqual([
+    expect(links.map((link) => [link.getAttribute("href"), link.textContent])).toEqual([
       ["#signup-author.name", "Your name: Too short"],
       ["#signup-email", "email: Required"],
     ]);
@@ -176,7 +176,7 @@ describe("a failed submission", () => {
     await submit(store);
     expect(send).not.toHaveBeenCalled();
     expect(store.submissionAttempts).toBe(0);
-    expect(store.field((o) => o.key("email")).visibleErrors).toHaveLength(1);
+    expect(store.field((lens) => lens.key("email")).visibleErrors).toHaveLength(1);
     await focused("signup-email");
   });
 

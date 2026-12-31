@@ -10,9 +10,9 @@
   // svelte-ignore state_referenced_locally
   onstore?.(form);
 
-  const email = form.field((o) => o.key("email"));
-  const name = form.field((o) => o.key("author").key("name"));
-  const terms = form.field((o) => o.key("hasAccepted"));
+  const email = form.field((lens) => lens.key("email"));
+  const name = form.field((lens) => lens.key("author").key("name"));
+  const terms = form.field((lens) => lens.key("hasAccepted"));
 </script>
 
 {#if form.errorSummary.length > 0}

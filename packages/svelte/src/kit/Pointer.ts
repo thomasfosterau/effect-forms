@@ -6,7 +6,7 @@
  */
 
 import type { Issues } from "@thomasfosterau/effect-forms";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 
 // RFC 6901 escapes: `~1` → `/`, `~0` → `~` (in that order).
@@ -64,8 +64,8 @@ export const pathFromPointer = (
   pointer?: string,
 ): Option.Option<Issues.FormPath> =>
   Option.map(fieldFromPointer(pointer), (field): Issues.FormPath => {
-    const deeper = Arr.filter(Arr.drop((pointer ?? "").split("/"), 4), (s) => s !== "");
-    return [field, ...Arr.map(deeper, indexOrKey)];
+    const deeper = Array.filter(Array.drop((pointer ?? "").split("/"), 4), (part) => part !== "");
+    return [field, ...Array.map(deeper, indexOrKey)];
   });
 
 /** A pointer segment below the field: an integer is an array index, anything else a (decoded) key. */

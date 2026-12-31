@@ -20,10 +20,10 @@
  * @module effect-forms/Errors
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import type { FormIssue, FormPath } from "./Issues.ts";
 import { type IndexMap, isUnder, remapIndex } from "./Path.ts";
@@ -42,7 +42,7 @@ export interface FormErrors {
 }
 
 const isMessageList = <T>(value: T): value is Extract<T, readonly string[]> =>
-  Arr.isArray(value) && Arr.every(value, P.isString);
+  Array.isArray(value) && Array.every(value, Predicate.isString);
 
 /** A node's own {@link ROOT_ERROR_KEY} messages (none when absent). */
 const ownMessages = (node: FormErrors): readonly string[] => {
@@ -79,11 +79,11 @@ const branchAt = (node: FormErrors, key: string): FormErrors => {
  * node's own {@link ROOT_ERROR_KEY}.
  */
 const insert = (node: FormErrors, path: FormPath, message: string): FormErrors =>
-  Arr.match(path, {
+  Array.match(path, {
     onEmpty: () => ({ ...node, [ROOT_ERROR_KEY]: [...ownMessages(node), message] }),
     onNonEmpty: ([head, ...rest]) => {
       const key = String(head);
-      if (Arr.isReadonlyArrayNonEmpty(rest)) {
+      if (Array.isReadonlyArrayNonEmpty(rest)) {
         return withChild(node, key, insert(branchAt(node, key), rest, message));
       }
       const existing = node[key];
@@ -96,7 +96,7 @@ const insert = (node: FormErrors, path: FormPath, message: string): FormErrors =
 
 /** Build a nested {@link FormErrors} tree from a flat list of {@link FormIssue}s. */
 export function issuesToErrors(issues: ReadonlyArray<FormIssue>): FormErrors {
-  return Arr.reduce(issues, noErrors, (tree, issue) => insert(tree, issue.path, issue.message));
+  return Array.reduce(issues, noErrors, (tree, issue) => insert(tree, issue.path, issue.message));
 }
 
 /**
@@ -106,15 +106,15 @@ export function issuesToErrors(issues: ReadonlyArray<FormIssue>): FormErrors {
  */
 export function flattenErrors(errors: FormErrors): FormIssue[] {
   const walk = (node: FormErrors, path: Array<string | number>): Array<FormIssue> =>
-    Arr.flatMap(R.keys<string, FormErrors[string]>(node), (key): Array<FormIssue> => {
+    Array.flatMap(Record.keys<string, FormErrors[string]>(node), (key): Array<FormIssue> => {
       if (key === ROOT_ERROR_KEY) {
-        return Arr.map(node[ROOT_ERROR_KEY] ?? [], (message) => ({ path, message }));
+        return Array.map(node[ROOT_ERROR_KEY] ?? [], (message) => ({ path, message }));
       }
       const value = node[key];
       if (value === undefined) return [];
       const segment: string | number = /^\d+$/.test(key) ? Number(key) : key;
       if (isMessageList(value)) {
-        return Arr.map(value, (message) => ({ path: [...path, segment], message }));
+        return Array.map(value, (message) => ({ path: [...path, segment], message }));
       }
       return walk(value, [...path, segment]);
     });
@@ -139,7 +139,7 @@ export function flattenErrors(errors: FormErrors): FormIssue[] {
  * ```
  */
 export function issuesUnder(errors: FormErrors, path: FormPath): FormIssue[] {
-  return Arr.filterMap(flattenErrors(errors), (issue) =>
+  return Array.filterMap(flattenErrors(errors), (issue) =>
     isUnder(issue.path, path)
       ? Result.succeed({ path: issue.path.slice(path.length), message: issue.message })
       : Result.failVoid,
@@ -148,7 +148,7 @@ export function issuesUnder(errors: FormErrors, path: FormPath): FormIssue[] {
 
 /** Whether the tree carries any message anywhere. */
 export function hasErrors(errors: FormErrors): boolean {
-  return Arr.isReadonlyArrayNonEmpty(flattenErrors(errors));
+  return Array.isReadonlyArrayNonEmpty(flattenErrors(errors));
 }
 
 /**
@@ -159,10 +159,13 @@ export function hasErrors(errors: FormErrors): boolean {
 export function getError(errors: FormErrors, path: FormPath): Option.Option<readonly string[]> {
   // Once the walk leaves the tree (an absent key, or a leaf with path left
   // over) the accumulator is `None`, and stays so for every later segment.
-  return Arr.reduce(path, Option.some<FormErrors | readonly string[]>(errors), (current, segment) =>
-    Option.flatMap(current, (node) =>
-      isMessageList(node) ? Option.none() : Option.fromUndefinedOr(node[String(segment)]),
-    ),
+  return Array.reduce(
+    path,
+    Option.some<FormErrors | readonly string[]>(errors),
+    (current, segment) =>
+      Option.flatMap(current, (node) =>
+        isMessageList(node) ? Option.none() : Option.fromUndefinedOr(node[String(segment)]),
+      ),
   ).pipe(
     Option.flatMap((node) =>
       isMessageList(node) ? Option.some(node) : Option.fromUndefinedOr(node[ROOT_ERROR_KEY]),
@@ -179,8 +182,8 @@ export function setError(errors: FormErrors, path: FormPath, message: string): F
 export const noErrors: FormErrors = {};
 
 /** Combine two error trees into one (left then right). Pure. */
-export function mergeErrors(a: FormErrors, b: FormErrors): FormErrors {
-  return issuesToErrors([...flattenErrors(a), ...flattenErrors(b)]);
+export function mergeErrors(left: FormErrors, right: FormErrors): FormErrors {
+  return issuesToErrors([...flattenErrors(left), ...flattenErrors(right)]);
 }
 
 /**
@@ -191,8 +194,8 @@ export function mergeErrors(a: FormErrors, b: FormErrors): FormErrors {
  */
 export function remapIndices(errors: FormErrors, arrayPath: FormPath, map: IndexMap): FormErrors {
   return issuesToErrors(
-    Arr.getSomes(
-      Arr.map(flattenErrors(errors), (issue) =>
+    Array.getSomes(
+      Array.map(flattenErrors(errors), (issue) =>
         Option.map(remapIndex(issue.path, arrayPath, map), (path): FormIssue => ({
           path,
           message: issue.message,
@@ -221,8 +224,8 @@ export function replaceAt(
 
 /** `node` with its own {@link ROOT_ERROR_KEY} messages set to `messages`, or removed when `messages` is empty. */
 const withOwnMessages = (node: FormErrors, messages: readonly string[]): FormErrors =>
-  Arr.isReadonlyArrayEmpty(messages)
-    ? R.remove<string, FormErrors[string], string>(node, ROOT_ERROR_KEY)
+  Array.isReadonlyArrayEmpty(messages)
+    ? Record.remove<string, FormErrors[string], string>(node, ROOT_ERROR_KEY)
     : { ...node, [ROOT_ERROR_KEY]: [...messages] };
 
 /**
@@ -235,20 +238,20 @@ const withOwnMessages = (node: FormErrors, messages: readonly string[]): FormErr
  * its children.
  */
 const replaceIn = (node: FormErrors, path: FormPath, messages: readonly string[]): FormErrors =>
-  Arr.match(path, {
+  Array.match(path, {
     onEmpty: () => withOwnMessages(node, messages),
     onNonEmpty: ([head, ...rest]) => {
       const key = String(head);
       const existing = node[key];
-      const clearing = Arr.isReadonlyArrayEmpty(messages);
-      if (Arr.isReadonlyArrayNonEmpty(rest)) {
+      const clearing = Array.isReadonlyArrayEmpty(messages);
+      if (Array.isReadonlyArrayNonEmpty(rest)) {
         if (existing === undefined && clearing) return node;
         return withChild(node, key, replaceIn(branchAt(node, key), rest, messages));
       }
       if (existing === undefined) return clearing ? node : withChild(node, key, [...messages]);
       if (isMessageList(existing)) {
         return clearing
-          ? R.remove<string, FormErrors[string], string>(node, key)
+          ? Record.remove<string, FormErrors[string], string>(node, key)
           : withChild(node, key, [...messages]);
       }
       // Already a branch (has nested children) — replace its own messages,

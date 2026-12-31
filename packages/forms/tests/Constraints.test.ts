@@ -1,5 +1,5 @@
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 import { assert, describe, expect, it } from "vite-plus/test";
@@ -107,10 +107,10 @@ describe("constraintsFromSchema", () => {
         Schema.Struct({ value: Schema.String.check(Schema.isPattern(regExp)) }),
       );
       const pattern = value !== undefined && "pattern" in value ? value.pattern : undefined;
-      assert(P.isString(pattern));
+      assert(Predicate.isString(pattern));
       const html = new RegExp(`^(?:${pattern})$`, "v");
-      expect(Arr.map(accepted, (input) => html.test(input))).toEqual(
-        Arr.map(accepted, (input) => regExp.test(input)),
+      expect(Array.map(accepted, (input) => html.test(input))).toEqual(
+        Array.map(accepted, (input) => regExp.test(input)),
       );
     },
   );

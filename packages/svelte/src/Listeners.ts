@@ -10,7 +10,7 @@
 
 import type { Issues } from "@thomasfosterau/effect-forms";
 import { Path } from "@thomasfosterau/effect-forms";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import type * as Duration from "effect/Duration";
 import { computeTainted, taintedLeafPaths } from "./Tainted.ts";
 
@@ -69,7 +69,7 @@ export function dispatchChange<A extends Path.FormValue>(
   listeners?: FormListeners,
 ): void {
   if (!listeners) return;
-  Arr.forEach(changeEvents(before, after), (event) => {
+  Array.forEach(changeEvents(before, after), (event) => {
     listeners.onChange?.({ path: event.path, data: after });
     listeners.fields?.[Path.toString(event.path)]?.onChange?.({
       path: event.path,

@@ -63,24 +63,24 @@ export class Lens<in out S, in out A> implements HasPath {
     this.path = path;
   }
 
-  /** The focused value of `s`. */
-  get(s: S): A {
-    return this.optic.get(s);
+  /** The focused value of `state`. */
+  get(state: S): A {
+    return this.optic.get(state);
   }
 
-  /** The focused value of `s`, as an `Option` (always `Some` for a lens). */
-  getOption(s: S): Option.Option<A> {
-    return Option.some(this.optic.get(s));
+  /** The focused value of `state`, as an `Option` (always `Some` for a lens). */
+  getOption(state: S): Option.Option<A> {
+    return Option.some(this.optic.get(state));
   }
 
-  /** A copy of `s` with the focused value replaced by `a`; `s` is never mutated. */
-  replace(a: A, s: S): S {
-    return this.optic.replace(a, s);
+  /** A copy of `state` with the focused value replaced by `value`; `state` is never mutated. */
+  replace(value: A, state: S): S {
+    return this.optic.replace(value, state);
   }
 
-  /** The function applying `f` to the focused value, returning a new `S`. */
-  modify(f: (a: A) => A): (s: S) => S {
-    return this.optic.modify(f);
+  /** The function applying `transform` to the focused value, returning a new `S`. */
+  modify(transform: (a: A) => A): (s: S) => S {
+    return this.optic.modify(transform);
   }
 
   /**
@@ -151,19 +151,19 @@ export class Optional<in out S, in out A> implements HasPath {
     this.path = path;
   }
 
-  /** The focused value of `s`, or `None` when the focus finds nothing. */
-  getOption(s: S): Option.Option<A> {
-    return Result.getSuccess(this.optic.getResult(s));
+  /** The focused value of `state`, or `None` when the focus finds nothing. */
+  getOption(state: S): Option.Option<A> {
+    return Result.getSuccess(this.optic.getResult(state));
   }
 
-  /** A copy of `s` with the focused value replaced by `a` (`s` itself when nothing is focused). */
-  replace(a: A, s: S): S {
-    return this.optic.replace(a, s);
+  /** A copy of `state` with the focused value replaced by `value` (`state` itself when nothing is focused). */
+  replace(value: A, state: S): S {
+    return this.optic.replace(value, state);
   }
 
-  /** The function applying `f` to the focused value, returning a new `S` (unchanged when nothing is focused). */
-  modify(f: (a: A) => A): (s: S) => S {
-    return this.optic.modify(f);
+  /** The function applying `transform` to the focused value, returning a new `S` (unchanged when nothing is focused). */
+  modify(transform: (a: A) => A): (s: S) => S {
+    return this.optic.modify(transform);
   }
 
   /** Focus the property `key` of the current (object) value — see {@link Lens.key}. */
@@ -210,8 +210,8 @@ export class Optional<in out S, in out A> implements HasPath {
     const optic = this.optic;
     return new Lens(
       Optic.makeLens(
-        (s: S) => Result.getOrElse(optic.getResult(s), () => fallback),
-        (a: A, s: S) => optic.replace(a, s),
+        (state: S) => Result.getOrElse(optic.getResult(state), () => fallback),
+        (value: A, state: S) => optic.replace(value, state),
       ),
       this.path,
     );

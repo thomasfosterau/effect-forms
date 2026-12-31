@@ -7,10 +7,10 @@
  * @module effect-forms/Summary
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import type * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 import { type FormErrors, getError, ROOT_ERROR_KEY } from "./Errors.ts";
@@ -64,7 +64,7 @@ export const errorsId = (formId: string, path: FormPath): string =>
  */
 export const labelOf = (path: FormPath, options: LabelOptions): string => {
   const name = Path.toString(path);
-  return R.get(options.labels ?? {}, name).pipe(
+  return Record.get(options.labels ?? {}, name).pipe(
     Option.orElse(() =>
       Option.flatMap(Option.fromUndefinedOr(options.schema), (schema) =>
         Field.titleAt(schema, path),
@@ -85,7 +85,7 @@ const objectsAt = (
 
 /** Whether a tree node is a branch rather than a leaf's messages. */
 const isBranch = (node: FormErrors | ReadonlyArray<string>): node is FormErrors =>
-  !Arr.isArray(node);
+  !Array.isArray(node);
 
 /** The paths in `errors` that carry messages of their own: a branch before its children, those in schema order. */
 const pathsIn = (
@@ -97,19 +97,21 @@ const pathsIn = (
   const positions = Option.match(objects, {
     onNone: (): Readonly<Record<string, number>> => ({}),
     onSome: (ast) =>
-      R.fromEntries(Arr.map(ast.propertySignatures, (ps, i) => [String(ps.name), i] as const)),
+      Record.fromEntries(
+        Array.map(ast.propertySignatures, (ps, index) => [String(ps.name), index] as const),
+      ),
   });
   // A key the schema doesn't declare goes last; `Arr.sortWith` is stable.
-  const fields = Arr.filter(
-    R.keys<string, FormErrors[string]>(errors),
+  const fields = Array.filter(
+    Record.keys<string, FormErrors[string]>(errors),
     (key) => key !== ROOT_ERROR_KEY,
   );
-  const keys = Arr.sortWith(
+  const keys = Array.sortWith(
     fields,
-    (key) => Option.getOrElse(R.get(positions, key), () => Number.POSITIVE_INFINITY),
+    (key) => Option.getOrElse(Record.get(positions, key), () => Number.POSITIVE_INFINITY),
     Order.Number,
   );
-  return Arr.flatMap(keys, (key): ReadonlyArray<FormPath> => {
+  return Array.flatMap(keys, (key): ReadonlyArray<FormPath> => {
     // A record's numeric key is a name, not an index.
     const segment = Option.isNone(objects) && /^\d+$/.test(key) ? Number(key) : key;
     const child = errors[key];
@@ -149,13 +151,13 @@ export const make = (errors: FormErrors, options: SummaryOptions): ReadonlyArray
   const { id, isVisible } = options;
   const all = pathsIn(errors, Option.fromUndefinedOr(options.schema), []);
   const paths = isVisible === undefined ? all : all.filter((path) => isVisible(path));
-  return Arr.flatMap(paths, (path) => {
+  return Array.flatMap(paths, (path) => {
     const field = {
       fieldId: fieldId(id, path),
       name: Path.toString(path),
       label: labelOf(path, options),
     };
-    return Arr.map(
+    return Array.map(
       Option.getOrElse(getError(errors, path), () => []),
       (message): Entry => ({ ...field, message }),
     );

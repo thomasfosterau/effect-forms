@@ -66,12 +66,12 @@ describe("FormActionResult", () => {
       redirect("/done"),
       errorResult("boom"),
     ];
-    const tags = results.map((r) =>
-      Match.value(r).pipe(
+    const tags = results.map((result) =>
+      Match.value(result).pipe(
         Match.tag("Success", () => "ok"),
         Match.tag("Failure", () => "bad"),
-        Match.tag("Redirect", (x) => x.location),
-        Match.tag("Error", (x) => x.message),
+        Match.tag("Redirect", (formRedirect) => formRedirect.location),
+        Match.tag("Error", (formErrorResult) => formErrorResult.message),
         Match.exhaustive,
       ),
     );

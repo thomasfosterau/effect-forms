@@ -1,10 +1,10 @@
 /** `runFormAction`, driven with a fake command rather than an API client. */
 import { Errors, FileField, Form, FormBuilder, State } from "@thomasfosterau/effect-forms";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { afterEach, assert, describe, expect, it, vi } from "vite-plus/test";
 import { CommandFailure } from "../../src/kit/index.ts";
@@ -86,7 +86,7 @@ describe("runFormAction", () => {
     );
     expect(ran.called).toBe(false); // the command never runs on invalid input
     expect(result).toMatchObject({ _tag: "Failure" });
-    assert(P.isTagged(result, "Failure"));
+    assert(Predicate.isTagged(result, "Failure"));
     expect(result.status).toBe(400);
     expect(result.state.errors.name).toEqual(["Expected a value with a length of at least 1"]);
   });
@@ -176,7 +176,7 @@ describe("runFormAction", () => {
       (id: string) => `/${id}`,
     );
     expect(result).toMatchObject({ _tag: "Failure" });
-    assert(P.isTagged(result, "Failure"));
+    assert(Predicate.isTagged(result, "Failure"));
     expect(result.status).toBe(422);
     expect(result.state.errors.name).toEqual(["Name is already taken by another organisation."]);
     // The posted value survives the failure so the form re-renders what was typed.
@@ -200,7 +200,7 @@ describe("runFormAction", () => {
       },
       (id: string) => `/${id}`,
     );
-    assert(P.isTagged(result, "Failure"));
+    assert(Predicate.isTagged(result, "Failure"));
     expect(result.state.errors).toEqual({ address: { street: ["Street is required."] } });
   });
 
@@ -224,7 +224,7 @@ describe("runFormAction", () => {
       (id: string) => `/${id}`,
     );
     expect(result).toMatchObject({ _tag: "Failure" });
-    assert(P.isTagged(result, "Failure"));
+    assert(Predicate.isTagged(result, "Failure"));
     expect(result.status).toBe(409);
     expect(Errors.getError(result.state.errors, [])).toEqual(
       Option.some(["That value is already in use."]),
@@ -242,7 +242,7 @@ describe("runFormAction", () => {
       (id: string) => `/${id}`,
     );
     expect(result).toMatchObject({ _tag: "Failure" });
-    assert(P.isTagged(result, "Failure"));
+    assert(Predicate.isTagged(result, "Failure"));
     expect(result.status).toBe(413);
     expect(Errors.getError(result.state.errors, [])).toEqual(
       Option.some(["The uploaded file exceeds the 10 MiB limit."]),
@@ -265,7 +265,7 @@ describe("runFormAction", () => {
       (id: string) => `/${id}`,
     );
     expect(withDocument).toMatchObject({ _tag: "Failure", status: 422 });
-    assert(P.isTagged(withDocument, "Failure"));
+    assert(Predicate.isTagged(withDocument, "Failure"));
     expect(withDocument.state.errors.name).toEqual(["Name taken"]);
 
     const bare = await runFormAction(
@@ -281,7 +281,7 @@ describe("runFormAction", () => {
       (id: string) => `/${id}`,
     );
     expect(bare).toMatchObject({ _tag: "Failure", status: 502 });
-    assert(P.isTagged(bare, "Failure"));
+    assert(Predicate.isTagged(bare, "Failure"));
     expect(Errors.getError(bare.state.errors, [])).toEqual(Option.some(["Request failed (502)"]));
   });
 
@@ -309,7 +309,7 @@ describe("runFormAction", () => {
       (id: string) => `/${id}`,
     );
     expect(failed).toMatchObject({ _tag: "Failure", status: 422 });
-    assert(P.isTagged(failed, "Failure"));
+    assert(Predicate.isTagged(failed, "Failure"));
     expect(failed.state.errors.name).toEqual(["Taken"]);
   });
 
@@ -482,7 +482,7 @@ describe("runFormAction", () => {
       },
     );
     expect(result).toMatchObject({ _tag: "Failure", status: 422 });
-    assert(P.isTagged(result, "Failure"));
+    assert(Predicate.isTagged(result, "Failure"));
     expect(result.state.errors.name).toEqual(["Taken"]);
   });
 
@@ -508,7 +508,7 @@ describe("runFormAction", () => {
       { classify },
     );
     expect(result).toMatchObject({ _tag: "Failure", status: 401 });
-    assert(P.isTagged(result, "Failure"));
+    assert(Predicate.isTagged(result, "Failure"));
     expect(Errors.getError(result.state.errors, [])).toEqual(
       Option.some(["Invalid email or password"]),
     );
@@ -533,9 +533,9 @@ describe("runFormAction", () => {
       { redact },
     );
     expect(redact).toHaveBeenCalledTimes(2);
-    Arr.forEach([invalid, routed], (result) => {
+    Array.forEach([invalid, routed], (result) => {
       expect(result).toMatchObject({ _tag: "Failure" });
-      assert(P.isTagged(result, "Failure"));
+      assert(Predicate.isTagged(result, "Failure"));
       expect(result.state.data).toEqual({ name: "" });
     });
   });
@@ -594,7 +594,7 @@ describe("runFormAction", () => {
       { idempotent: { clientId: true, fetchExisting } },
     );
     expect(result).toMatchObject({ _tag: "Failure" });
-    assert(P.isTagged(result, "Failure"));
+    assert(Predicate.isTagged(result, "Failure"));
     expect(result.status).toBe(409);
     expect(Errors.getError(result.state.errors, [])).toEqual(Option.some(["Position collision."]));
   });
@@ -612,7 +612,7 @@ describe("runFormAction", () => {
     );
     expect(fetchExisting).not.toHaveBeenCalled();
     expect(result).toMatchObject({ _tag: "Failure" });
-    assert(P.isTagged(result, "Failure"));
+    assert(Predicate.isTagged(result, "Failure"));
     expect(result.status).toBe(409);
   });
 
@@ -688,7 +688,7 @@ describe("runFormAction with a Form.fromBuilder form", () => {
     );
     const result = await runFormAction(builderForm, post({ age: "x" }), command, (id) => id);
     expect(command).not.toHaveBeenCalled();
-    assert(P.isTagged(result, "Failure"));
+    assert(Predicate.isTagged(result, "Failure"));
     expect(result.state.data).toEqual({ age: "x" });
   });
 });
@@ -754,8 +754,8 @@ describe("runFormAction's default redaction", () => {
       },
       String,
     );
-    Arr.forEach([invalid, routed], (result) => {
-      assert(P.isTagged(result, "Failure"));
+    Array.forEach([invalid, routed], (result) => {
+      assert(Predicate.isTagged(result, "Failure"));
       expect(result.state.data).toMatchObject({ password: "" });
     });
   });
@@ -781,8 +781,8 @@ describe("runFormAction with a posted file", () => {
       await runFormAction(upload, postCv(), async () => "x", String),
       await runFormAction(upload, postCv(), async () => "x", String, { redact: (state) => state }),
     ];
-    Arr.forEach(results, (result) => {
-      assert(P.isTagged(result, "Failure"));
+    Array.forEach(results, (result) => {
+      assert(Predicate.isTagged(result, "Failure"));
       const { data } = result.state;
       expect(data).toEqual({
         title: "",

@@ -20,10 +20,10 @@
  * @module effect-forms/Path
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import { parseFieldPath } from "./FormData.ts";
 import type { FormPath } from "./Issues.ts";
 
@@ -47,21 +47,21 @@ type Container = ReadonlyArray<FormValue> | { readonly [key: string]: FormValue 
 
 /** Whether `value` is a `Blob` (a `File` is one); holds in a runtime without a global `Blob`. */
 export const isBlob = <A>(value: A): value is A & Blob =>
-  !P.isUndefined(globalThis.Blob) && value instanceof Blob;
+  !Predicate.isUndefined(globalThis.Blob) && value instanceof Blob;
 
 /** Whether `value` holds children (a `Date` or `Blob` leaf is an object, but not a container). */
 const isContainer = (value: FormValue): value is Container =>
-  P.isObjectOrArray(value) && !(value instanceof Date) && !isBlob(value);
+  Predicate.isObjectOrArray(value) && !(value instanceof Date) && !isBlob(value);
 
 /** The child of `container` at `segment`, or `undefined` when it has none. */
 const childAt = (container: Container, segment: string | number): FormValue => {
-  if (isList(container)) return P.isNumber(segment) ? container[segment] : undefined;
+  if (isList(container)) return Predicate.isNumber(segment) ? container[segment] : undefined;
   return Object.hasOwn(container, segment) ? container[String(segment)] : undefined;
 };
 
 /** Whether a {@link Container} is the array kind. */
 const isList = (container: Container): container is ReadonlyArray<FormValue> =>
-  Arr.isArray(container);
+  Array.isArray(container);
 
 /**
  * Read the value at `path`. Returns `undefined` if any segment is missing or
@@ -70,7 +70,7 @@ const isList = (container: Container): container is ReadonlyArray<FormValue> =>
 export function getAt(obj: FormValue, path: FormPath): FormValue {
   // Once a segment lands on a leaf the accumulator is `undefined`, which is
   // itself a leaf, so every later segment keeps it `undefined`.
-  return Arr.reduce(path, obj, (current, segment) =>
+  return Array.reduce(path, obj, (current, segment) =>
     isContainer(current) ? childAt(current, segment) : undefined,
   );
 }
@@ -84,14 +84,18 @@ export function getAt(obj: FormValue, path: FormPath): FormValue {
  * by a fresh one.
  */
 const setIn = (obj: Container, path: FormPath, value: FormValue): FormValue =>
-  Arr.match(path, {
+  Array.match(path, {
     onEmpty: () => value,
     onNonEmpty: ([head, ...rest]) => {
-      const next = Arr.match(rest, {
+      const next = Array.match(rest, {
         onEmpty: () => value,
         onNonEmpty: (tail) => {
           const child = getAt(obj, [head]);
-          return setIn(isContainer(child) ? child : P.isNumber(tail[0]) ? [] : {}, tail, value);
+          return setIn(
+            isContainer(child) ? child : Predicate.isNumber(tail[0]) ? [] : {},
+            tail,
+            value,
+          );
         },
       });
       return isList(obj) ? Object.assign([...obj], { [head]: next }) : { ...obj, [head]: next };
@@ -124,7 +128,9 @@ export function setAt(obj: FormValue, path: FormPath, value: FormValue): FormVal
 
 /** Whether `path` is `root` or nested beneath it. */
 export function isUnder(path: FormPath, root: FormPath): boolean {
-  return path.length >= root.length && Arr.every(root, (segment, i) => path[i] === segment);
+  return (
+    path.length >= root.length && Array.every(root, (segment, index) => path[index] === segment)
+  );
 }
 
 /**
@@ -133,8 +139,8 @@ export function isUnder(path: FormPath, root: FormPath): boolean {
  * The inverse of {@link fromString}.
  */
 export function toString(path: FormPath): string {
-  return Arr.reduce(path, "", (out, segment) =>
-    P.isNumber(segment) ? `${out}[${segment}]` : out === "" ? segment : `${out}.${segment}`,
+  return Array.reduce(path, "", (out, segment) =>
+    Predicate.isNumber(segment) ? `${out}[${segment}]` : out === "" ? segment : `${out}.${segment}`,
   );
 }
 
@@ -160,31 +166,32 @@ export type IndexMap = (index: number) => Option.Option<number>;
 
 /** The {@link IndexMap} for removing the item at `index`: shifts later indices down by one. */
 export function removeAt(index: number): IndexMap {
-  return (i) => (i === index ? Option.none() : Option.some(i > index ? i - 1 : i));
+  return (position) =>
+    position === index ? Option.none() : Option.some(position > index ? position - 1 : position);
 }
 
 /** The {@link IndexMap} for inserting an item at `index`: shifts `index` and later up by one. */
 export function insertAt(index: number): IndexMap {
-  return (i) => Option.some(i >= index ? i + 1 : i);
+  return (position) => Option.some(position >= index ? position + 1 : position);
 }
 
-/** The {@link IndexMap} for swapping the items at `a` and `b`. */
-export function swapAt(a: number, b: number): IndexMap {
-  return (i) => Option.some(i === a ? b : i === b ? a : i);
+/** The {@link IndexMap} for swapping the items at `left` and `right`. */
+export function swapAt(left: number, right: number): IndexMap {
+  return (index) => Option.some(index === left ? right : index === right ? left : index);
 }
 
 /** The {@link IndexMap} for moving the item at `from` to `to`, shifting the items between. */
 export function moveAt(from: number, to: number): IndexMap {
-  return (i) => {
-    if (i === from) return Option.some(to);
-    if (from < to) return Option.some(i > from && i <= to ? i - 1 : i);
-    return Option.some(i >= to && i < from ? i + 1 : i);
+  return (index) => {
+    if (index === from) return Option.some(to);
+    if (from < to) return Option.some(index > from && index <= to ? index - 1 : index);
+    return Option.some(index >= to && index < from ? index + 1 : index);
   };
 }
 
 /** The {@link IndexMap} for replacing the item at `index` in place: drops only that index's state. */
 export function replaceAt(index: number): IndexMap {
-  return (i) => (i === index ? Option.none() : Option.some(i));
+  return (position) => (position === index ? Option.none() : Option.some(position));
 }
 
 /** The {@link IndexMap} for clearing every item in the array: drops all per-index state. */
@@ -204,7 +211,7 @@ export function remapIndex(
 ): Option.Option<FormPath> {
   if (!isUnder(path, arrayPath) || path.length === arrayPath.length) return Option.some(path);
   const segment = path[arrayPath.length];
-  if (!P.isNumber(segment)) return Option.some(path);
+  if (!Predicate.isNumber(segment)) return Option.some(path);
   return Option.map(map(segment), (mapped): FormPath =>
     mapped === segment
       ? path
@@ -222,9 +229,9 @@ export function remapKeyedRecord<T>(
   arrayPath: FormPath,
   map: IndexMap,
 ): Record<string, T> {
-  return R.fromEntries(
-    Arr.getSomes(
-      Arr.map(R.toEntries(record), ([key, value]) =>
+  return Record.fromEntries(
+    Array.getSomes(
+      Array.map(Record.toEntries(record), ([key, value]) =>
         Option.map(
           remapIndex(fromString(key), arrayPath, map),
           (remapped) => [toString(remapped), value] as const,

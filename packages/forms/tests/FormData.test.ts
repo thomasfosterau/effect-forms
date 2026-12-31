@@ -1,7 +1,7 @@
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Arbitrary from "effect/Arbitrary";
 import * as DateTime from "effect/DateTime";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { it } from "@effect/vitest";
 import { assert, describe, expect } from "vite-plus/test";
@@ -17,7 +17,7 @@ import {
 const sparse = <A>(length: number, entries: ReadonlyArray<readonly [number, A]>): Array<A> => {
   const values: Array<A> = [];
   values.length = length;
-  Arr.forEach(entries, ([index, value]) => {
+  Array.forEach(entries, ([index, value]) => {
     values[index] = value;
   });
   return values;
@@ -200,7 +200,7 @@ describe("toEntries / encode round trips", () => {
 
     const decoded = formDataToObject(encode(value));
     expect(decoded).toStrictEqual(value);
-    expect(Array.isArray(decoded.rows) && Object.hasOwn(decoded.rows, 1)).toBe(false);
+    expect(globalThis.Array.isArray(decoded.rows) && Object.hasOwn(decoded.rows, 1)).toBe(false);
   });
 
   it("preserves the indices of omitted array leaves", () => {
@@ -233,7 +233,7 @@ const specialRecords = Arbitrary.map(
     maxLength: 5,
   }),
   (entries) =>
-    R.fromEntries(
+    Record.fromEntries(
       entries.map(([key, value]) => [`v1.${withoutSurrogates(key)}[x]`, withoutSurrogates(value)]),
     ),
 );

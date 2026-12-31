@@ -9,9 +9,9 @@
   // svelte-ignore state_referenced_locally
   onstore?.(form);
 
-  const title = form.field((o) => o.key("title"));
-  const isDraft = form.field((o) => o.key("isDraft"));
-  const passphrase = form.field((o) => o.key("_passphrase"));
+  const title = form.field((lens) => lens.key("title"));
+  const isDraft = form.field((lens) => lens.key("isDraft"));
+  const passphrase = form.field((lens) => lens.key("_passphrase"));
 </script>
 
 <form {...form.props} novalidate>

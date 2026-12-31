@@ -1,10 +1,10 @@
 import { assert, describe, expect, it } from "vite-plus/test";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import { flow } from "effect/Function";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type { ServiceFreeSchema } from "../src/Validate.ts";
@@ -82,9 +82,11 @@ const UpdateThing = Schema.Struct({
 });
 
 const thing = plan(CreateThing, UpdateThing);
-const plansByKey = R.fromEntries(Arr.map(thing.fields, (field) => [field.key, field] as const));
+const plansByKey = Record.fromEntries(
+  Array.map(thing.fields, (field) => [field.key, field] as const),
+);
 const planField = (key: string): FieldPlan => {
-  const fieldPlan = R.get(plansByKey, key);
+  const fieldPlan = Record.get(plansByKey, key);
   assert(Option.isSome(fieldPlan), `Missing field plan for ${key}`);
   return fieldPlan.value;
 };
@@ -154,7 +156,8 @@ describe("Command.plan", () => {
 
   it("still throws at plan time on a Schema.declare'd field (uploads, images)", () => {
     const Upload = Schema.declare(
-      (u): u is { readonly bytes: Uint8Array } => P.isObjectOrArray(u) && "bytes" in u,
+      (input): input is { readonly bytes: Uint8Array } =>
+        Predicate.isObjectOrArray(input) && "bytes" in input,
     );
     expect(() =>
       plan(
@@ -231,16 +234,19 @@ describe("Command.plan — OptionFrom* fields", () => {
   const optionWrappers = [
     ["OptionFromNullOr", Schema.OptionFromNullOr],
     ["OptionFromUndefinedOr", Schema.OptionFromUndefinedOr],
-    ["OptionFromNullishOr", (s: ServiceFreeSchema) => Schema.OptionFromNullishOr(s)],
+    [
+      "OptionFromNullishOr",
+      (serviceFreeSchema: ServiceFreeSchema) => Schema.OptionFromNullishOr(serviceFreeSchema),
+    ],
   ] as const;
   const fieldWrappers = [
     ["optional", Schema.optional],
     ["optionalKey", Schema.optionalKey],
   ] as const;
 
-  const cases = Arr.flatMap(inners, ([innerName, inner, kind]) =>
-    Arr.flatMap(optionWrappers, ([optionName, wrapOption]) =>
-      Arr.map(
+  const cases = Array.flatMap(inners, ([innerName, inner, kind]) =>
+    Array.flatMap(optionWrappers, ([optionName, wrapOption]) =>
+      Array.map(
         fieldWrappers,
         ([fieldName, wrapField]) =>
           [
@@ -253,7 +259,7 @@ describe("Command.plan — OptionFrom* fields", () => {
   );
 
   it.each(cases)("classifies %s as %s", (_name, kind, field) => {
-    const fieldPlan = Arr.getUnsafe(
+    const fieldPlan = Array.getUnsafe(
       plan(Schema.Struct({ value: field }), Schema.Struct({ id: Uuid })).fields,
       0,
     );
@@ -261,14 +267,14 @@ describe("Command.plan — OptionFrom* fields", () => {
   });
 
   it.each(inners)("matches the optional(NullOr(%s)) classification", (_name, inner) => {
-    const viaNullOr = Arr.getUnsafe(
+    const viaNullOr = Array.getUnsafe(
       plan(
         Schema.Struct({ value: Schema.optional(Schema.NullOr(inner)) }),
         Schema.Struct({ id: Uuid, value: Schema.optional(Schema.NullOr(inner)) }),
       ).fields,
       0,
     );
-    const viaOption = Arr.getUnsafe(
+    const viaOption = Array.getUnsafe(
       plan(
         Schema.Struct({ value: Schema.optional(Schema.OptionFromNullOr(inner)) }),
         Schema.Struct({ id: Uuid, value: Schema.optional(Schema.OptionFromNullOr(inner)) }),
@@ -279,7 +285,7 @@ describe("Command.plan — OptionFrom* fields", () => {
   });
 
   it("reads enum options through the Option wrapper", () => {
-    const fieldPlan = Arr.getUnsafe(
+    const fieldPlan = Array.getUnsafe(
       plan(
         Schema.Struct({ certainty: Schema.optional(Schema.OptionFromNullOr(Visibility)) }),
         Schema.Struct({ id: Uuid }),
@@ -291,7 +297,8 @@ describe("Command.plan — OptionFrom* fields", () => {
 
   it("still throws on an Option of a Schema.declare'd type", () => {
     const Upload = Schema.declare(
-      (u): u is { readonly bytes: Uint8Array } => P.isObjectOrArray(u) && "bytes" in u,
+      (input): input is { readonly bytes: Uint8Array } =>
+        Predicate.isObjectOrArray(input) && "bytes" in input,
     );
     expect(() =>
       plan(
@@ -324,7 +331,7 @@ describe("Command.plan — OptionFrom* fields", () => {
   };
 
   it("derives clearable update fields", () => {
-    expect(Arr.map(entry.fields, (field) => [field.kind, field.updateClearable])).toEqual([
+    expect(Array.map(entry.fields, (field) => [field.kind, field.updateClearable])).toEqual([
       ["date", true],
       ["structured", true],
       ["enum", true],

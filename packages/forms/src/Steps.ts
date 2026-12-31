@@ -11,11 +11,11 @@
  * @module effect-forms/Steps
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import type * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaParser from "effect/SchemaParser";
@@ -41,10 +41,10 @@ export const fieldName = "__step";
 export type StepList = ReadonlyArray<Step>;
 
 const indexOf = (steps: StepList, id: string): Option.Option<number> =>
-  Arr.findFirstIndex(steps, (step) => step.id === id);
+  Array.findFirstIndex(steps, (step) => step.id === id);
 
 const idAt = (steps: StepList, index: number): Option.Option<string> =>
-  Option.map(Arr.get(steps, index), (step) => step.id);
+  Option.map(Array.get(steps, index), (step) => step.id);
 
 /** The first step's id, or `None` for a form shown whole. */
 export const first = (steps: StepList): Option.Option<string> => idAt(steps, 0);
@@ -59,7 +59,7 @@ export const before = (steps: StepList, id: string): Option.Option<string> =>
 
 /** Whether `id` is the last step, whose submission completes the form. */
 export const isLast = (steps: StepList, id: string): boolean =>
-  Option.exists(Arr.last(steps), (step) => step.id === id);
+  Option.exists(Array.last(steps), (step) => step.id === id);
 
 /** `id`, if it names one of `steps`: a posted or restored step may not. */
 export const known = (steps: StepList, id: Option.Option<string>): Option.Option<string> =>
@@ -69,7 +69,7 @@ export const known = (steps: StepList, id: Option.Option<string>): Option.Option
 export const upTo = (steps: StepList, id: string): ReadonlyArray<string> =>
   Option.match(indexOf(steps, id), {
     onNone: () => [],
-    onSome: (index) => Arr.map(Arr.take(steps, index + 1), (step) => step.id),
+    onSome: (index) => Array.map(Array.take(steps, index + 1), (step) => step.id),
   });
 
 /**
@@ -90,20 +90,20 @@ export const upTo = (steps: StepList, id: string): ReadonlyArray<string> =>
  * ```
  */
 export const ofPath = (steps: StepList, path: FormPath): Option.Option<string> =>
-  Option.flatMap(Arr.head(path), (field) =>
-    Arr.findFirst(steps, (step) => Arr.contains(step.fields, String(field))).pipe(
-      Option.orElse(() => Arr.last(steps)),
+  Option.flatMap(Array.head(path), (field) =>
+    Array.findFirst(steps, (step) => Array.contains(step.fields, String(field))).pipe(
+      Option.orElse(() => Array.last(steps)),
       Option.map((step) => step.id),
     ),
   );
 
 /** The first step with an error on one of its fields: where to send the user back to. */
 export const withErrors = (steps: StepList, errors: FormErrors): Option.Option<string> => {
-  const failing = Arr.getSomes(
-    Arr.map(flattenErrors(errors), (issue) => ofPath(steps, issue.path)),
+  const failing = Array.getSomes(
+    Array.map(flattenErrors(errors), (issue) => ofPath(steps, issue.path)),
   );
   return Option.map(
-    Arr.findFirst(steps, (step) => Arr.contains(failing, step.id)),
+    Array.findFirst(steps, (step) => Array.contains(failing, step.id)),
     (step) => step.id,
   );
 };
@@ -127,9 +127,9 @@ const runsIn = (
   refinement: { readonly fields: ReadonlyArray<string>; readonly isScoped: boolean },
 ): boolean => {
   if (!refinement.isScoped) return isLast(steps, id);
-  const holding = Arr.getSomes(Arr.map(refinement.fields, (field) => ofPath(steps, [field])));
+  const holding = Array.getSomes(Array.map(refinement.fields, (field) => ofPath(steps, [field])));
   return Option.exists(
-    Arr.findLast(steps, (step) => Arr.contains(holding, step.id)),
+    Array.findLast(steps, (step) => Array.contains(holding, step.id)),
     (step) => step.id === id,
   );
 };
@@ -157,7 +157,7 @@ export const fieldIssues = Effect.fnUntraced(function* <F extends Schema.Struct.
   format?: LeafFormatter,
 ) {
   const { structFields, stepList } = builder;
-  const own = Arr.filter(R.keys(structFields), (field) =>
+  const own = Array.filter(Record.keys(structFields), (field) =>
     Option.contains(ofPath(stepList, [field]), id),
   );
   const issuesOf = <A, S>(decoded: Effect.Effect<A, SchemaIssue.Issue, S>) =>
@@ -172,18 +172,19 @@ export const fieldIssues = Effect.fnUntraced(function* <F extends Schema.Struct.
     builder.refinements,
     (refinement) =>
       Effect.gen(function* () {
-        if (!P.isTagged(refinement, "sync") || !runsIn(stepList, id, refinement)) return [];
+        if (!Predicate.isTagged(refinement, "sync") || !runsIn(stepList, id, refinement)) return [];
         const values = yield* valuesOf(structFields, refinement.fields, data);
         if (Option.isNone(values)) return [];
         // As the check it is in the whole form's schema, so its annotations word it alike.
-        const check = Schema.declare(P.isObject).check(
+        const check = Schema.declare(Predicate.isObject).check(
           Schema.makeFilter(refinement.run, refinement.annotations),
         );
         return yield* issuesOf(SchemaParser.decodeEffect(check)(values.value));
       }),
     { concurrency: 1 },
   );
-  return [...invalid, ...Arr.flatten(refined)];
+
+  return [...invalid, ...Array.flatten(refined)];
 });
 
 /** What the `refineEffect` refinements of step `id` find wrong, each run once every field it reads is valid. */
@@ -196,11 +197,12 @@ export const refinementIssues = <F extends Schema.Struct.Fields, RefineR>(
     builder.refinements,
     (refinement) =>
       Effect.gen(function* () {
-        if (!P.isTagged(refinement, "async") || !runsIn(builder.stepList, id, refinement))
+        if (!Predicate.isTagged(refinement, "async") || !runsIn(builder.stepList, id, refinement))
           return [];
         const values = yield* valuesOf(builder.structFields, refinement.fields, data);
+
         if (Option.isNone(values)) return [];
         return filterOutputToFormIssues(yield* refinement.run(values.value));
       }),
     { concurrency: "unbounded" },
-  ).pipe(Effect.map(Arr.flatten), Effect.withSpan("effect-forms/Steps.refinementIssues"));
+  ).pipe(Effect.map(Array.flatten), Effect.withSpan("effect-forms/Steps.refinementIssues"));

@@ -44,7 +44,7 @@ describe("Focus.Lens", () => {
     expect(next.author.name).toBe("Grace");
     expect(post.author.name).toBe("Ada");
     expect(next.tags).toBe(post.tags);
-    expect(name.modify((n) => n.toUpperCase())(post).author.name).toBe("ADA");
+    expect(name.modify((text) => text.toUpperCase())(post).author.name).toBe("ADA");
   });
 
   it("types the focused value", () => {
@@ -80,7 +80,7 @@ describe("Focus.Optional", () => {
   it("replaces in range and leaves the data unchanged out of range", () => {
     expect(first.replace("optic", post).tags).toEqual(["optic", "svelte"]);
     expect(missing.replace("optic", post)).toBe(post);
-    expect(first.modify((t) => `${t}!`)(post).tags).toEqual(["effect!", "svelte"]);
+    expect(first.modify((text) => `${text}!`)(post).tags).toEqual(["effect!", "svelte"]);
   });
 
   it("keys into an item", () => {

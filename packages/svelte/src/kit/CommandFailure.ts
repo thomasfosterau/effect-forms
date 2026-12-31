@@ -21,9 +21,9 @@
  * @module effect-forms-svelte/kit/CommandFailure
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type { Document } from "@thomasfosterau/effect-jsonapi";
 
@@ -95,7 +95,8 @@ export const DEFAULT_MESSAGE = "Request could not be completed";
 export const detailOf = (error: ErrorObject, fallback = DEFAULT_MESSAGE): string =>
   error.detail ?? error.title ?? fallback;
 
-const isStatus = (u: unknown): u is number => P.isNumber(u) && Number.isInteger(u);
+const isStatus = (input: unknown): input is number =>
+  Predicate.isNumber(input) && Number.isInteger(input);
 
 /** A JSON:API link: a URL (decoded) or its string form. */
 const Link = Schema.Union([Schema.URL, Schema.String]);
@@ -155,7 +156,7 @@ interface ErrorResponseLike {
 
 /** The cause's `status`, when it carries an integer one. */
 const statusOf = (cause: JsonapiErrorLike | ErrorResponseLike | Error): Option.Option<number> =>
-  P.hasProperty(cause, "status") && isStatus(cause.status)
+  Predicate.hasProperty(cause, "status") && isStatus(cause.status)
     ? Option.some(cause.status)
     : Option.none();
 
@@ -163,7 +164,7 @@ const statusOf = (cause: JsonapiErrorLike | ErrorResponseLike | Error): Option.O
 // `JsonapiError`: `{ _tag: "JsonapiError", status, errors }`.
 const fromJsonapiError = (cause: JsonapiErrorLike): Option.Option<CommandFailure> =>
   Option.flatMap(statusOf(cause), (status) =>
-    P.hasProperty(cause, "errors") && isErrorObjects(cause.errors)
+    Predicate.hasProperty(cause, "errors") && isErrorObjects(cause.errors)
       ? Option.some(routed(status, cause.errors))
       : Option.none(),
   );
@@ -174,11 +175,11 @@ const fromJsonapiError = (cause: JsonapiErrorLike): Option.Option<CommandFailure
 const fromErrorResponse = (cause: ErrorResponseLike): Option.Option<CommandFailure> =>
   Option.map(statusOf(cause), (status) => {
     const errors =
-      P.hasProperty(cause, "document") && Option.isOption(cause.document)
+      Predicate.hasProperty(cause, "document") && Option.isOption(cause.document)
         ? Option.flatMap(cause.document, (document) =>
-            P.hasProperty(document, "errors") &&
+            Predicate.hasProperty(document, "errors") &&
             isErrorObjects(document.errors) &&
-            Arr.isReadonlyArrayNonEmpty(document.errors)
+            Array.isReadonlyArrayNonEmpty(document.errors)
               ? Option.some(document.errors)
               : Option.none(),
           )
@@ -188,7 +189,7 @@ const fromErrorResponse = (cause: ErrorResponseLike): Option.Option<CommandFailu
       onNone: () =>
         message(
           status,
-          P.hasProperty(cause, "message") && P.isString(cause.message)
+          Predicate.hasProperty(cause, "message") && Predicate.isString(cause.message)
             ? cause.message
             : DEFAULT_MESSAGE,
         ),
@@ -212,10 +213,10 @@ const fromErrorResponse = (cause: ErrorResponseLike): Option.Option<CommandFailu
  */
 export const jsonapiFailure: Classify = (error) => {
   const cause = error instanceof CommandRejected ? error.cause : error;
-  if (!P.isObjectOrArray(cause)) return Option.none();
-  if (P.isTagged(cause, "JsonapiError")) return fromJsonapiError(cause);
-  if (P.isTagged(cause, "ErrorResponse")) return fromErrorResponse(cause);
-  return P.isError(cause)
+  if (!Predicate.isObjectOrArray(cause)) return Option.none();
+  if (Predicate.isTagged(cause, "JsonapiError")) return fromJsonapiError(cause);
+  if (Predicate.isTagged(cause, "ErrorResponse")) return fromErrorResponse(cause);
+  return Predicate.isError(cause)
     ? Option.map(statusOf(cause), (status) => message(status, cause.message))
     : Option.none();
 };

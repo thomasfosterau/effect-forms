@@ -18,10 +18,10 @@
  * @module effect-forms/Field
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import type * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 import type { FormPath } from "./Issues.ts";
@@ -48,11 +48,11 @@ export type FieldsRecord = Record<string, AnyFieldDef>;
 
 /** Whether `def` is an {@link ArrayFieldDef}. */
 export const isArrayFieldDef = (def: AnyFieldDef): def is ArrayFieldDef<string, Schema.Top> =>
-  P.isTagged(def, "array");
+  Predicate.isTagged(def, "array");
 
 /** Whether `def` is a scalar {@link FieldDef}. */
 export const isFieldDef = (def: AnyFieldDef): def is FieldDef<string, Schema.Top> =>
-  P.isTagged(def, "field");
+  Predicate.isTagged(def, "field");
 
 /** Construct a scalar {@link FieldDef}. */
 export const makeField = <K extends string, S extends Schema.Top>(
@@ -102,7 +102,7 @@ export function defaultValue(schema: Schema.Top): BlankValue {
  */
 function unwrapToStructured(ast: SchemaAST.AST): SchemaAST.AST {
   if (!SchemaAST.isUnion(ast)) return ast;
-  return Arr.findFirst(ast.types, (member) => {
+  return Array.findFirst(ast.types, (member) => {
     const inner = unwrapToStructured(member);
     return SchemaAST.isObjects(inner) || SchemaAST.isArrays(inner)
       ? Option.some(inner)
@@ -121,8 +121,8 @@ export interface BlankStruct {
 function fromAst(ast: SchemaAST.AST): BlankValue {
   const unwrapped = unwrapToStructured(ast);
   if (SchemaAST.isObjects(unwrapped)) {
-    return R.fromEntries(
-      Arr.map(unwrapped.propertySignatures, (ps) => [String(ps.name), fromAst(ps.type)] as const),
+    return Record.fromEntries(
+      Array.map(unwrapped.propertySignatures, (ps) => [String(ps.name), fromAst(ps.type)] as const),
     );
   }
   if (SchemaAST.isArrays(unwrapped)) return [];
@@ -131,7 +131,7 @@ function fromAst(ast: SchemaAST.AST): BlankValue {
 
 /** The item AST of an {@link SchemaAST.Arrays} node: the rest (spread) type, or the first tuple element. */
 function arrayElementAst(ast: SchemaAST.Arrays): Option.Option<SchemaAST.AST> {
-  return Option.orElse(Arr.head(ast.rest), () => Arr.head(ast.elements));
+  return Option.orElse(Array.head(ast.rest), () => Array.head(ast.elements));
 }
 
 /** Descend one array-index path segment from an (already-unwrapped) array AST. */
@@ -143,18 +143,19 @@ function stepIntoArray(ast: SchemaAST.AST): Option.Option<SchemaAST.AST> {
 /** Descend one struct-property path segment from an (already-unwrapped) struct AST. */
 function stepIntoStruct(ast: SchemaAST.AST, key: string): Option.Option<SchemaAST.AST> {
   if (!SchemaAST.isObjects(ast)) return Option.none();
-  return Arr.findFirst(ast.propertySignatures, (p) => String(p.name) === key).pipe(
-    Option.map((ps) => ps.type),
-  );
+  return Array.findFirst(
+    ast.propertySignatures,
+    (propertySignature) => String(propertySignature.name) === key,
+  ).pipe(Option.map((ps) => ps.type));
 }
 
 /** The type declared at `path`, still in any `optional` / `NullOr` wrapper it has there. */
 function declaredAt(schema: Schema.Top, path: FormPath): Option.Option<SchemaAST.AST> {
   // Once a step finds no matching AST the accumulator is `None`, and stays so
   // for every later segment.
-  return Arr.reduce(path, Option.some(schema.ast), (current, segment) =>
+  return Array.reduce(path, Option.some(schema.ast), (current, segment) =>
     Option.flatMap(Option.map(current, unwrapToStructured), (ast) =>
-      P.isNumber(segment) ? stepIntoArray(ast) : stepIntoStruct(ast, segment),
+      Predicate.isNumber(segment) ? stepIntoArray(ast) : stepIntoStruct(ast, segment),
     ),
   );
 }
@@ -173,11 +174,11 @@ export function schemaAt(schema: Schema.Top, path: FormPath): Option.Option<Sche
 /** The one member of an `optional` / `NullOr` union that isn't `undefined` or `null`. */
 function wrappedMember(ast: SchemaAST.AST): Option.Option<SchemaAST.AST> {
   if (!SchemaAST.isUnion(ast)) return Option.none();
-  const members = Arr.filter(
+  const members = Array.filter(
     ast.types,
     (member) => !SchemaAST.isUndefined(member) && !SchemaAST.isNull(member),
   );
-  return members.length === 1 ? Arr.head(members) : Option.none();
+  return members.length === 1 ? Array.head(members) : Option.none();
 }
 
 /** The `title` on `ast`, or on the type an `optional` / `NullOr` wraps. */
@@ -194,7 +195,7 @@ function titleOf(ast: SchemaAST.AST): Option.Option<string> {
 export function titleAt(schema: Schema.Top, path: FormPath): Option.Option<string> {
   return Option.flatMap(declaredAt(schema, path), (ast) =>
     Option.orElse(Option.fromUndefinedOr(ast.context?.annotations?.title), () => titleOf(ast)),
-  ).pipe(Option.filter(P.isString));
+  ).pipe(Option.filter(Predicate.isString));
 }
 
 /**
@@ -212,7 +213,7 @@ export function defaultItemAt(schema: Schema.Top, path: FormPath): BlankValue {
 
 /** Seed a blank encoded value for every field: `[]` for arrays, `""` otherwise. */
 export function defaultEncodedValues(fields: FieldsRecord): BlankStruct {
-  return R.map(fields, (def) => (isArrayFieldDef(def) ? [] : defaultValue(def.schema)));
+  return Record.map(fields, (def) => (isArrayFieldDef(def) ? [] : defaultValue(def.schema)));
 }
 
 /**
@@ -225,5 +226,5 @@ export type Blanks<F extends Schema.Struct.Fields> = Readonly<Record<keyof F & s
 /** Seed a {@link BlankValue} for every field of a `Schema.Struct`'s fields. */
 export function blankValues<F extends Schema.Struct.Fields>(fields: F): Blanks<F> {
   const byName: Readonly<Record<keyof F & string, Schema.Constraint>> = fields;
-  return R.map(byName, (schema) => fromAst(schema.ast));
+  return Record.map(byName, (schema) => fromAst(schema.ast));
 }

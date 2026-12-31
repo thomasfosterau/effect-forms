@@ -17,9 +17,9 @@
  * @module effect-forms/Issues
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Match from "effect/Match";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import type * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 
@@ -57,15 +57,15 @@ export const defaultLeafFormatter: LeafFormatter = SchemaIssue.makeFormatterDefa
  * keys become numbers (array indices), everything else becomes a string.
  */
 const normaliseSegment = (segment: PropertyKey): string | number => {
-  if (P.isNumber(segment)) return segment;
-  if (P.isSymbol(segment)) return segment.toString();
+  if (Predicate.isNumber(segment)) return segment;
+  if (Predicate.isSymbol(segment)) return segment.toString();
   return /^\d+$/.test(segment) ? Number(segment) : segment;
 };
 
 /** Whether `issue` is a terminal leaf: it wraps no further issues. */
 const isTerminal: (issue: SchemaIssue.Issue) => boolean = Match.type<SchemaIssue.Issue>().pipe(
   Match.tag("Pointer", "Composite", "Filter", "Encoding", () => false),
-  Match.tag("AnyOf", (issue) => Arr.isReadonlyArrayEmpty(issue.issues)),
+  Match.tag("AnyOf", (issue) => Array.isReadonlyArrayEmpty(issue.issues)),
   Match.orElse(() => true),
 );
 
@@ -83,14 +83,14 @@ export function schemaIssuesToFormIssues(
   const walk = (current: SchemaIssue.Issue, path: Array<string | number>): Array<FormIssue> => {
     const leaf = (node: SchemaIssue.Issue): Array<FormIssue> => [{ path, message: format(node) }];
     const walkAll = (children: ReadonlyArray<SchemaIssue.Issue>): Array<FormIssue> =>
-      Arr.flatMap(children, (child) => walk(child, path));
+      Array.flatMap(children, (child) => walk(child, path));
     return Match.value(current).pipe(
       Match.tag("Pointer", (pointer) =>
-        walk(pointer.issue, [...path, ...Arr.map(pointer.path, normaliseSegment)]),
+        walk(pointer.issue, [...path, ...Array.map(pointer.path, normaliseSegment)]),
       ),
       Match.tag("Composite", (composite) => walkAll(composite.issues)),
       Match.tag("AnyOf", (anyOf) =>
-        Arr.match(anyOf.issues, { onEmpty: () => leaf(anyOf), onNonEmpty: walkAll }),
+        Array.match(anyOf.issues, { onEmpty: () => leaf(anyOf), onNonEmpty: walkAll }),
       ),
       // A check that fails on the value itself: its message sits on the
       // `Filter` node, so format that rather than the bare leaf inside.
@@ -115,23 +115,28 @@ export function schemaIssuesToFormIssues(
 export function filterOutputToFormIssues(output: Schema.FilterOutput): FormIssue[] {
   if (output === undefined || output === true) return [];
   if (output === false) return [{ path: [], message: "Invalid value" }];
-  if (isFilterIssueList(output)) return Arr.flatMap(output, filterIssueToFormIssues);
+  if (isFilterIssueList(output)) return Array.flatMap(output, filterIssueToFormIssues);
   return filterIssueToFormIssues(output);
 }
 
 /** `Array.isArray` as a guard that also narrows away a `ReadonlyArray` member. */
 const isFilterIssueList = (
   output: Schema.FilterIssue | ReadonlyArray<Schema.FilterIssue>,
-): output is ReadonlyArray<Schema.FilterIssue> => Arr.isArray(output);
+): output is ReadonlyArray<Schema.FilterIssue> => Array.isArray(output);
 
 function filterIssueToFormIssues(issue: Schema.FilterIssue): FormIssue[] {
-  if (P.isString(issue)) return [{ path: [], message: issue }];
+  if (Predicate.isString(issue)) return [{ path: [], message: issue }];
   if ("path" in issue && "issue" in issue) {
-    const prefix = Arr.map(issue.path, (s) => (P.isSymbol(s) ? s.toString() : s));
-    const inner = P.isString(issue.issue)
+    const prefix = Array.map(issue.path, (propertyKey) =>
+      Predicate.isSymbol(propertyKey) ? propertyKey.toString() : propertyKey,
+    );
+    const inner = Predicate.isString(issue.issue)
       ? [{ path: [], message: issue.issue }]
       : schemaIssuesToFormIssues(issue.issue);
-    return inner.map((i) => ({ path: [...prefix, ...i.path], message: i.message }));
+    return inner.map((formIssue) => ({
+      path: [...prefix, ...formIssue.path],
+      message: formIssue.message,
+    }));
   }
   return schemaIssuesToFormIssues(issue);
 }
