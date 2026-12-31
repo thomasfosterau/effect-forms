@@ -1,0 +1,158 @@
+{
+  "@thomasfosterau/effect-forms": {
+    "gzip": 21400,
+    "unused": 700
+  },
+  "@thomasfosterau/effect-forms/Coerce": {
+    "gzip": 400,
+    "unused": 0
+  },
+  "@thomasfosterau/effect-forms/Command": {
+    "gzip": 5400,
+    "unused": 700
+  },
+  "@thomasfosterau/effect-forms/Constraints": {
+    "gzip": 3000,
+    "unused": 200
+  },
+  "@thomasfosterau/effect-forms/Controller": {
+    "gzip": 9600,
+    "unused": 100
+  },
+  "@thomasfosterau/effect-forms/Errors": {
+    "gzip": 1300,
+    "unused": 0
+  },
+  "@thomasfosterau/effect-forms/Field": {
+    "gzip": 900,
+    "unused": 0
+  },
+  "@thomasfosterau/effect-forms/FileField": {
+    "gzip": 1400,
+    "unused": 0
+  },
+  "@thomasfosterau/effect-forms/Focus": {
+    "gzip": 600,
+    "unused": 0
+  },
+  "@thomasfosterau/effect-forms/Form": {
+    "gzip": 7300,
+    "unused": 300
+  },
+  "@thomasfosterau/effect-forms/FormBuilder": {
+    "gzip": 1700,
+    "unused": 100
+  },
+  "@thomasfosterau/effect-forms/FormData": {
+    "gzip": 3200,
+    "unused": 0
+  },
+  "@thomasfosterau/effect-forms/Issues": {
+    "gzip": 800,
+    "unused": 0
+  },
+  "@thomasfosterau/effect-forms/Mode": {
+    "gzip": 300,
+    "unused": 0
+  },
+  "@thomasfosterau/effect-forms/Path": {
+    "gzip": 1500,
+    "unused": 0
+  },
+  "@thomasfosterau/effect-forms/Result": {
+    "gzip": 200,
+    "unused": 0
+  },
+  "@thomasfosterau/effect-forms/State": {
+    "gzip": 1300,
+    "unused": 0
+  },
+  "@thomasfosterau/effect-forms/Steps": {
+    "gzip": 1800,
+    "unused": 0
+  },
+  "@thomasfosterau/effect-forms/Submission": {
+    "gzip": 600,
+    "unused": 100
+  },
+  "@thomasfosterau/effect-forms/Summary": {
+    "gzip": 1200,
+    "unused": 0
+  },
+  "@thomasfosterau/effect-forms/Tainted": {
+    "gzip": 900,
+    "unused": 0
+  },
+  "@thomasfosterau/effect-forms/Validate": {
+    "gzip": 1500,
+    "unused": 0
+  },
+  "@thomasfosterau/effect-forms-svelte": {
+    "gzip": 10700,
+    "unused": 600
+  },
+  "@thomasfosterau/effect-forms-svelte/ClientValidate": {
+    "gzip": 300,
+    "unused": 200
+  },
+  "@thomasfosterau/effect-forms-svelte/EnhanceCore": {
+    "gzip": 500,
+    "unused": 200
+  },
+  "@thomasfosterau/effect-forms-svelte/EntityForm": {
+    "gzip": 1300,
+    "unused": 100
+  },
+  "@thomasfosterau/effect-forms-svelte/FormStore": {
+    "gzip": 9400,
+    "unused": 500
+  },
+  "@thomasfosterau/effect-forms-svelte/Listeners": {
+    "gzip": 400,
+    "unused": 200
+  },
+  "@thomasfosterau/effect-forms-svelte/SvelteKit": {
+    "gzip": 300,
+    "unused": 0
+  },
+  "@thomasfosterau/effect-forms-svelte/Tainted": {
+    "gzip": 200,
+    "unused": 200
+  },
+  "@thomasfosterau/effect-forms-svelte/kit": {
+    "gzip": 4200,
+    "unused": 800
+  },
+  "@thomasfosterau/effect-forms-svelte/kit/ActionRedirect": {
+    "gzip": 1200,
+    "unused": 300
+  },
+  "@thomasfosterau/effect-forms-svelte/kit/CommandFailure": {
+    "gzip": 1000,
+    "unused": 300
+  },
+  "@thomasfosterau/effect-forms-svelte/kit/Enhance": {
+    "gzip": 500,
+    "unused": 0
+  },
+  "@thomasfosterau/effect-forms-svelte/kit/FormAction": {
+    "gzip": 2800,
+    "unused": 300
+  },
+  "@thomasfosterau/effect-forms-svelte/kit/FormStateReaders": {
+    "gzip": 900,
+    "unused": 600
+  },
+  "@thomasfosterau/effect-forms-svelte/kit/Pointer": {
+    "gzip": 400,
+    "unused": 0
+  },
+  "@thomasfosterau/effect-forms-svelte/kit/Redact": {
+    "gzip": 600,
+    "unused": 0
+  },
+  "@thomasfosterau/effect-forms-svelte/kit/RemoteForm": {
+    "gzip": 2100,
+    "unused": 300
+  }
+}
