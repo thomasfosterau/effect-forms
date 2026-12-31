@@ -1,5 +1,11 @@
 # @thomasfosterau/effect-forms
 
+## 0.11.1
+
+### Patch Changes
+
+- 6cad7cf: Spell out the one-letter parameter names in the declarations and doc comments, so an editor shows what each argument is. Behaviour is unchanged.
+
 ## 0.11.0
 
 ### Minor Changes
