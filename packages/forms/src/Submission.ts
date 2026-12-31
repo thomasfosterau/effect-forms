@@ -9,7 +9,7 @@
 
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as Types from "effect/Types";
 import type { FormErrors } from "./Errors.ts";
@@ -27,7 +27,7 @@ export class SubmissionFailed extends Schema.TaggedError<
 
 /** Wrap whatever a submission step threw: an `Error` keeps its message. */
 export const submissionFailed = (cause: unknown): SubmissionFailed =>
-  new SubmissionFailed({ message: P.isError(cause) ? cause.message : "Submission failed" });
+  new SubmissionFailed({ message: Predicate.isError(cause) ? cause.message : "Submission failed" });
 
 /** The mutation a {@link FormActionResult} implies for the store. */
 export interface FormUpdate<A, Message> {

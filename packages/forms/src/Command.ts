@@ -8,12 +8,12 @@
  * @module effect-forms/Command
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Exit from "effect/Exit";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
@@ -219,9 +219,12 @@ const PROBE_UUID = "9f8c1c2e-4b3a-4c5d-8e6f-0a1b2c3d4e5f";
  */
 function unwrapWrapperUnion(ast: SchemaAST.AST): SchemaAST.AST {
   if (!SchemaAST.isUnion(ast)) return ast;
-  const real = Arr.filter(ast.types, (t) => !SchemaAST.isUndefined(t) && !SchemaAST.isNull(t));
+  const real = Array.filter(
+    ast.types,
+    (type) => !SchemaAST.isUndefined(type) && !SchemaAST.isNull(type),
+  );
   if (real.length !== 1 || real.length === ast.types.length) return ast;
-  return unwrapWrapperUnion(Arr.getUnsafe(real, 0));
+  return unwrapWrapperUnion(Array.getUnsafe(real, 0));
 }
 
 /**
@@ -235,9 +238,9 @@ function enumOptions(ast: SchemaAST.AST): Option.Option<readonly string[]> {
   const inner = unwrapWrapperUnion(ast);
   if (SchemaAST.isLiteral(inner)) return Option.some([String(inner.literal)]);
   if (SchemaAST.isUnion(inner)) {
-    const literals = Arr.filter(inner.types, SchemaAST.isLiteral);
-    if (Arr.isReadonlyArrayNonEmpty(literals) && literals.length === inner.types.length) {
-      return Option.some(Arr.map(literals, (literal) => String(literal.literal)));
+    const literals = Array.filter(inner.types, SchemaAST.isLiteral);
+    if (Array.isReadonlyArrayNonEmpty(literals) && literals.length === inner.types.length) {
+      return Option.some(Array.map(literals, (literal) => String(literal.literal)));
     }
   }
   return Option.none();
@@ -274,10 +277,13 @@ function optionEncodedSide(ast: SchemaAST.AST): Option.Option<SchemaAST.AST> {
   const inner = unwrapWrapperUnion(ast);
   if (!SchemaAST.isDeclaration(inner) || inner.encoding === undefined) return Option.none();
   const representation = inner.annotations?.representation;
-  if (!P.hasProperty(representation, "id") || representation.id !== OPTION_REPRESENTATION_ID) {
+  if (
+    !Predicate.hasProperty(representation, "id") ||
+    representation.id !== OPTION_REPRESENTATION_ID
+  ) {
     return Option.none();
   }
-  return Option.some(Arr.lastNonEmpty(inner.encoding).to);
+  return Option.some(Array.lastNonEmpty(inner.encoding).to);
 }
 
 /** One field's classification: its {@link FieldKind}, plus `options` for `"enum"`. */
@@ -353,11 +359,11 @@ export const plan = (create: StructLike, update: StructLike): CommandPlan => {
   const createFields = create.fields;
   const updateFields = update.fields;
   const keys = [
-    ...Arr.filter(R.keys(updateFields), (key) => key !== "id"),
-    ...Arr.filter(R.keys(createFields), (key) => key !== "id" && !(key in updateFields)),
+    ...Array.filter(Record.keys(updateFields), (key) => key !== "id"),
+    ...Array.filter(Record.keys(createFields), (key) => key !== "id" && !(key in updateFields)),
   ];
 
-  const fields = Arr.map(keys, (key): FieldPlan => {
+  const fields = Array.map(keys, (key): FieldPlan => {
     const createField = createFields[key];
     const updateField = updateFields[key];
     const field = createField ?? updateField;
@@ -401,7 +407,7 @@ export const formInputFields = (
       : commandPlan.clientId
         ? [["id", Schema.optional(Schema.String)]]
         : [];
-  const planFields = Arr.flatMap(
+  const planFields = Array.flatMap(
     commandPlan.fields,
     (field): Array<readonly [string, FormInputField]> => {
       if (mode === "create" ? !field.inCreate : !field.inUpdate) return [];
@@ -416,7 +422,7 @@ export const formInputFields = (
     },
   );
   // Overrides come last, so an override replaces a derived field in place.
-  return R.fromEntries([...idField, ...planFields, ...R.toEntries(overrides)]);
+  return Record.fromEntries([...idField, ...planFields, ...Record.toEntries(overrides)]);
 };
 
 /**
@@ -430,11 +436,11 @@ export const blankDefaults = (
 ): Record<string, string> => {
   const keys = [
     ...(mode === "update" || commandPlan.clientId ? ["id"] : []),
-    ...Arr.flatMap(commandPlan.fields, (field) =>
+    ...Array.flatMap(commandPlan.fields, (field) =>
       (mode === "create" ? field.inCreate : field.inUpdate) ? [field.key] : [],
     ),
   ];
-  return R.fromEntries(Arr.map(keys, (key) => [key, ""] as const));
+  return Record.fromEntries(Array.map(keys, (key) => [key, ""] as const));
 };
 
 // ── adapters ──────────────────────────────────────────────────────────
@@ -475,7 +481,9 @@ export const jsonRowsFromField = (
       isJsonArray,
       () => new InvalidJsonRowsError({ message: `Invalid ${label} payload — expected array` }),
     ),
-    Result.flatMap((rows) => Result.all(Arr.map(rows, (row, index) => jsonRow(row, index, label)))),
+    Result.flatMap((rows) =>
+      Result.all(Array.map(rows, (row, index) => jsonRow(row, index, label))),
+    ),
     Result.map((rows) => TriState.assign(rows)),
   );
 };
@@ -487,16 +495,16 @@ const jsonRow = (
   label: string,
 ): Result.Result<JsonRow, InvalidJsonRowsError> => {
   // A parsed JSON value is an object exactly when it is an array or a record.
-  if (!P.isObjectKeyword(row)) {
+  if (!Predicate.isObjectKeyword(row)) {
     return Result.fail(
       new InvalidJsonRowsError({ message: `Invalid ${label} entry at index ${index}` }),
     );
   }
   // A JSON array row has no named members.
   const member = (key: string): Option.Option<Schema.Json> =>
-    isJsonArray(row) ? Option.none() : R.get<string, Schema.Json>(row, key);
+    isJsonArray(row) ? Option.none() : Record.get<string, Schema.Json>(row, key);
   const stringMember = (key: string): Option.Option<string> =>
-    Option.filter(member(key), P.isString);
+    Option.filter(member(key), Predicate.isString);
   return Result.map(
     Result.fromOption(
       stringMember("agentId"),
@@ -508,7 +516,7 @@ const jsonRow = (
       agentId,
       creditedName: Option.getOrUndefined(stringMember("creditedName")),
       orderingPosition: Option.getOrElse(
-        Option.filter(member("orderingPosition"), P.isNumber),
+        Option.filter(member("orderingPosition"), Predicate.isNumber),
         () => index,
       ),
     }),
@@ -668,10 +676,10 @@ const adaptFields = (
   mode: "create" | "update",
   input: FormInputRecord,
 ): WireEntries => {
-  const present = Arr.filter(commandPlan.fields, (field) =>
+  const present = Array.filter(commandPlan.fields, (field) =>
     mode === "create" ? field.inCreate : field.inUpdate,
   );
-  const entries = Arr.map(present, (field): WireEntries => {
+  const entries = Array.map(present, (field): WireEntries => {
     const override = overrides[field.key];
     const raw = input[field.key];
     const adapted = override ? override(raw) : coerce(field, mode, raw);
@@ -679,7 +687,7 @@ const adaptFields = (
       toWireEntries(field.key, state),
     );
   });
-  return Result.map(Result.all(entries), Arr.flatten);
+  return Result.map(Result.all(entries), Array.flatten);
 };
 
 /**
@@ -697,7 +705,7 @@ export const createAdapter =
   (commandPlan: CommandPlan, overrides: AdaptOverrides = {}) =>
   (input: FormInputRecord): Result.Result<CommandPayload, InvalidFieldPayload> =>
     Result.map(adaptFields(commandPlan, overrides, "create", input), (entries) =>
-      R.fromEntries([
+      Record.fromEntries([
         ...(commandPlan.clientId ? toWireEntries("id", trimToCarryForward(input.id)) : []),
         ...entries,
       ]),
@@ -714,5 +722,5 @@ export const updateAdapter =
   (commandPlan: CommandPlan, overrides: AdaptOverrides = {}) =>
   (input: FormInputRecord): Result.Result<CommandPayload, InvalidFieldPayload> =>
     Result.map(adaptFields(commandPlan, overrides, "update", input), (entries) =>
-      R.fromEntries([["id", input.id] as const, ...entries]),
+      Record.fromEntries([["id", input.id] as const, ...entries]),
     );

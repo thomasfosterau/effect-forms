@@ -6,9 +6,9 @@
  */
 
 import type { Controller } from "@thomasfosterau/effect-forms";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 
 /** A form control that takes a value. */
 export type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
@@ -54,7 +54,7 @@ export const namedControls = (
   form: HTMLFormElement,
   nameOf: (control: Control) => string,
 ): ReadonlyArray<Control> =>
-  Arr.filter(Arr.fromIterable(form.elements), isControl).filter((control) => {
+  Array.filter(Array.fromIterable(form.elements), isControl).filter((control) => {
     const name = nameOf(control);
     return name !== "" && !name.endsWith("[]");
   });
@@ -66,11 +66,11 @@ export const issueOf = (
 ): Option.Option<Controller.InputIssue> => {
   const kinds = ["badInput", "typeMismatch", "stepMismatch"] as const;
   return Option.map(
-    Arr.findFirst(kinds, (kind) => control.validity[kind]),
+    Array.findFirst(kinds, (kind) => control.validity[kind]),
     (kind) => {
       const message = messages[kind] ?? defaultMessages[kind];
       return {
-        message: P.isString(message) ? message : message(control),
+        message: Predicate.isString(message) ? message : message(control),
         isUnreadable: kind === "badInput",
       };
     },
@@ -96,7 +96,8 @@ export const aroundSubmit = (
 ): (() => void) => {
   const onClick = ({ target }: MouseEvent): void => {
     const button = target instanceof Element ? target.closest("button, input") : null;
-    if (P.isNull(button) || !isSubmitter(button) || !Option.contains(form(), button.form)) return;
+    if (Predicate.isNull(button) || !isSubmitter(button) || !Option.contains(form(), button.form))
+      return;
     lift();
     setTimeout(restore);
   };

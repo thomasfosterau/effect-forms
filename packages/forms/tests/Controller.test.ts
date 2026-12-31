@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -107,7 +107,7 @@ describe("Controller: array edits carry per-row state", () => {
       yield* form.dispatch(edit);
       const state = yield* get(form);
       const at = [0, 1, 2, 3].filter((index) =>
-        Arr.isReadonlyArrayNonEmpty(serverErrorsAt(state, ["rows", index, "name"])),
+        Array.isReadonlyArrayNonEmpty(serverErrorsAt(state, ["rows", index, "name"])),
       );
       assert.deepStrictEqual(at, Option.toArray(expected));
       const touched = [0, 1, 2, 3].filter((index) => state.touched[`rows[${index}].name`] === true);
@@ -170,6 +170,7 @@ describe("Controller: async validators", () => {
           onChangeAsync: (value) =>
             Effect.gen(function* () {
               const names = yield* Names;
+
               return !(yield* names.isTaken(value)) || "Taken";
             }),
           asyncDebounce: "100 millis",
@@ -408,7 +409,7 @@ describe("Controller: a field's own validators and the whole form", () => {
         schema: Post,
         mode: { validation: "onChange", debounce: "200 millis", autoSubmit: true },
         validators: [Validate.on(title, { onChange: noAdmin })],
-        onAutoSubmit: Ref.update(sent, (n) => n + 1),
+        onAutoSubmit: Ref.update(sent, (count) => count + 1),
       });
       yield* form.dispatch(Controller.set(title, "admin"));
       yield* TestClock.adjust("1 second");

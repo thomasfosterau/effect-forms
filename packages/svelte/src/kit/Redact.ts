@@ -5,11 +5,11 @@
  * @module effect-forms-svelte/kit/Redact
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
-import * as Str from "effect/String";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
+import * as String from "effect/String";
 import { FileField, Path, type State } from "@thomasfosterau/effect-forms";
 
 /** Words in a field name that mark its value as a secret. */
@@ -27,19 +27,19 @@ const SENSITIVE_WORDS: ReadonlyArray<string> = [
 
 /** Whether a field name (camelCase, snake_case or kebab-case) names a secret. */
 const isSensitiveName = (name: string): boolean =>
-  Arr.some(
-    Str.split(Str.toLowerCase(name.replace(/([a-z0-9])([A-Z])/g, "$1 $2")), /[^a-z0-9]+/),
-    (word) => Arr.contains(SENSITIVE_WORDS, word),
+  Array.some(
+    String.split(String.toLowerCase(name.replace(/([a-z0-9])([A-Z])/g, "$1 $2")), /[^a-z0-9]+/),
+    (word) => Array.contains(SENSITIVE_WORDS, word),
   );
 
 type FormRecord = { readonly [key: string]: Path.FormValue };
 
 const isList = (value: Path.FormValue): value is ReadonlyArray<Path.FormValue> =>
-  Arr.isArray(value);
+  Array.isArray(value);
 
 /** A plain object (not a class instance such as a `Date`): what the walk rebuilds. */
 const isPlainRecord = (value: Path.FormValue): value is FormRecord => {
-  if (!P.isObject(value)) return false;
+  if (!Predicate.isObject(value)) return false;
   const proto: unknown = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
 };
@@ -50,14 +50,16 @@ const redactValue = (value: Path.FormValue, sensitive: boolean): Option.Option<P
     return sensitive ? Option.none() : Option.some({ ...FileField.describe(value) });
   }
   if (isList(value)) {
-    return Option.some(Arr.getSomes(Arr.map(value, (item) => redactValue(item, sensitive))));
+    return Option.some(Array.getSomes(Array.map(value, (item) => redactValue(item, sensitive))));
   }
   if (isPlainRecord(value)) {
     return Option.some(
-      R.getSomes(R.map(value, (item, key) => redactValue(item, sensitive || isSensitiveName(key)))),
+      Record.getSomes(
+        Record.map(value, (item, key) => redactValue(item, sensitive || isSensitiveName(key))),
+      ),
     );
   }
-  return Option.some(sensitive && P.isString(value) ? "" : value);
+  return Option.some(sensitive && Predicate.isString(value) ? "" : value);
 };
 
 /**

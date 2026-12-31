@@ -2,7 +2,7 @@
 /**
  * `enhanceForm` against a stand-in `$app/forms` (see `app-forms.stub.ts`).
  */
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { assert, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { createForm } from "../../src/FormStore.svelte.ts";
@@ -54,7 +54,10 @@ const submitWith = async (submit: RecordedSubmit, node: HTMLFormElement): Promis
     submitter: null,
     cancel: () => {},
   });
-  assert(P.isFunction(after), "enhanceForm's submit callback returns its after-submit handler");
+  assert(
+    Predicate.isFunction(after),
+    "enhanceForm's submit callback returns its after-submit handler",
+  );
   return after;
 };
 

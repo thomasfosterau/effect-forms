@@ -6,11 +6,11 @@
  */
 
 import type { Issues } from "@thomasfosterau/effect-forms";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import {
   type CommandFailure,
   CommandRejected,
@@ -62,6 +62,6 @@ const fieldPath = (error: ErrorObject): Issues.FormPath =>
 
 /** A recognised failure as issues on the form: each error object on its field, a message on the root. */
 export const issuesOf = (failure: CommandFailure): ReadonlyArray<Issues.FormIssue> =>
-  P.isTagged(failure, "Routed")
-    ? Arr.map(failure.errors, (error) => ({ path: fieldPath(error), message: detailOf(error) }))
+  Predicate.isTagged(failure, "Routed")
+    ? Array.map(failure.errors, (error) => ({ path: fieldPath(error), message: detailOf(error) }))
     : [{ path: [], message: failure.message }];

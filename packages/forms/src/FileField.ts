@@ -6,9 +6,9 @@
  * @module effect-forms/FileField
  */
 
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import type * as SchemaAST from "effect/SchemaAST";
 import type * as Types from "effect/Types";
@@ -41,26 +41,26 @@ export type WithoutFiles<T> = [FormValue] extends [T]
 
 /** The {@link FileDescriptor} of `file`. */
 export const describe = (file: Blob): FileDescriptor => ({
-  name: P.hasProperty(file, "name") && P.isString(file.name) ? file.name : "",
+  name: Predicate.hasProperty(file, "name") && Predicate.isString(file.name) ? file.name : "",
   size: file.size,
   type: file.type,
 });
 
 type FormRecord = { readonly [key: string]: FormValue };
 
-const isList = (value: FormValue): value is ReadonlyArray<FormValue> => Arr.isArray(value);
+const isList = (value: FormValue): value is ReadonlyArray<FormValue> => Array.isArray(value);
 
 /** A plain object (not a class instance such as a `Date`). */
 const isPlainRecord = (value: FormValue): value is FormRecord => {
-  if (!P.isObject(value)) return false;
+  if (!Predicate.isObject(value)) return false;
   const proto: unknown = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
 };
 
 const describeIn = (value: FormValue): FormValue => {
   if (isBlob(value)) return { ...describe(value) };
-  if (isList(value)) return Arr.map(value, describeIn);
-  return isPlainRecord(value) ? R.map(value, describeIn) : value;
+  if (isList(value)) return Array.map(value, describeIn);
+  return isPlainRecord(value) ? Record.map(value, describeIn) : value;
 };
 
 /** `value` with every file in it replaced by its {@link FileDescriptor}. */
@@ -70,20 +70,20 @@ export function describeFiles(value: FormValue): FormValue {
   return describeIn(value);
 }
 
-const isFileList = (value: FormValue): value is Arr.NonEmptyReadonlyArray<Blob> =>
-  isList(value) && Arr.isReadonlyArrayNonEmpty(value) && Arr.every(value, isBlob);
+const isFileList = (value: FormValue): value is Array.NonEmptyReadonlyArray<Blob> =>
+  isList(value) && Array.isReadonlyArrayNonEmpty(value) && Array.every(value, isBlob);
 
 const hasBlob = (value: FormValue): boolean =>
-  isBlob(value) || (isList(value) && Arr.some(value, isBlob));
+  isBlob(value) || (isList(value) && Array.some(value, isBlob));
 
 const keepIn = (next: FormValue, held: FormValue): FormValue => {
   if (isBlob(held) || isFileList(held)) return hasBlob(next) ? next : held;
   if (isList(held) && isList(next)) {
-    return Arr.map(next, (item, i) => keepIn(item, held[i]));
+    return Array.map(next, (item, index) => keepIn(item, held[index]));
   }
   if (!isPlainRecord(held) || !isPlainRecord(next)) return next;
-  const kept = R.map(held, (value, key) => keepIn(next[key], value));
-  return { ...next, ...R.filter(kept, (value) => value !== undefined) };
+  const kept = Record.map(held, (value, key) => keepIn(next[key], value));
+  return { ...next, ...Record.filter(kept, (value) => value !== undefined) };
 };
 
 /**
@@ -132,7 +132,7 @@ export const isMimeType = (
   accept: ReadonlyArray<string>,
   annotations?: Schema.Annotations.Filter,
 ): SchemaAST.Filter<{ readonly type: string; readonly name?: string }> =>
-  Schema.makeFilter((file) => Arr.some(accept, (entry) => matches(file, entry)), {
+  Schema.makeFilter((file) => Array.some(accept, (entry) => matches(file, entry)), {
     identifier: "isMimeType",
     title: "isMimeType",
     description: "a file of an allowed type",
@@ -186,8 +186,8 @@ const worded = (expected: string, message?: string): Schema.Annotations.Filter =
 /** What is wrong with each of `files`, by name: one control holds them all, so its field has the messages. */
 const fileIssues = (files: ReadonlyArray<File>, options: FileOptions): ReadonlyArray<string> => {
   const { accept, maxSize, messages } = options;
-  return Arr.flatMap(files, (file) => [
-    ...(accept !== undefined && !Arr.some(accept, (entry) => matches(file, entry))
+  return Array.flatMap(files, (file) => [
+    ...(accept !== undefined && !Array.some(accept, (entry) => matches(file, entry))
       ? [`${file.name}: ${messages?.accept ?? `expected ${ofType(accept)}`}`]
       : []),
     ...(maxSize !== undefined && file.size > maxSize
@@ -196,7 +196,7 @@ const fileIssues = (files: ReadonlyArray<File>, options: FileOptions): ReadonlyA
   ]);
 };
 
-const count = (n: number): string => (n === 1 ? "1 file" : `${n} files`);
+const count = (total: number): string => (total === 1 ? "1 file" : `${total} files`);
 
 /**
  * The schema of one file. Wrap it in `Schema.optional` for a field that may

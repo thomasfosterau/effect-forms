@@ -10,10 +10,10 @@
   // svelte-ignore state_referenced_locally
   onstore?.(form);
 
-  const avatar = form.field((o) => o.key("avatar"));
-  const attachments = form.field((o) => o.key("attachments"));
-  const avatarFile = form.files((o) => o.key("avatar"));
-  const attachmentFiles = form.files((o) => o.key("attachments"));
+  const avatar = form.field((lens) => lens.key("avatar"));
+  const attachments = form.field((lens) => lens.key("attachments"));
+  const avatarFile = form.files((lens) => lens.key("avatar"));
+  const attachmentFiles = form.files((lens) => lens.key("attachments"));
 </script>
 
 <form {...form.props} {...attributes}>

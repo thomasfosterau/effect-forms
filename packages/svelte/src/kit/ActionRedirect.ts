@@ -9,11 +9,11 @@
  * @module effect-forms-svelte/kit/ActionRedirect
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import { type Classify, detailOf, jsonapiFailure, message } from "./CommandFailure.ts";
 
 /** The statuses whose failure the submitter can act on (the form layer's set). */
@@ -23,15 +23,17 @@ const defaultClassify =
   (fallback: string): Classify =>
   (cause) => {
     if (
-      P.isObjectOrArray(cause) &&
-      P.isTagged(cause, "HttpError") &&
-      P.hasProperty(cause, "status") &&
+      Predicate.isObjectOrArray(cause) &&
+      Predicate.isTagged(cause, "HttpError") &&
+      Predicate.hasProperty(cause, "status") &&
       cause.status === 400
     ) {
       return Option.some(
         message(
           400,
-          P.hasProperty(cause, "message") && P.isString(cause.message) ? cause.message : fallback,
+          Predicate.hasProperty(cause, "message") && Predicate.isString(cause.message)
+            ? cause.message
+            : fallback,
         ),
       );
     }
@@ -57,8 +59,8 @@ export const userFixableMessage = <E = unknown>(
   (classify ?? defaultClassify(fallback))(cause).pipe(
     Option.filter((failure) => HashSet.has(USER_FIXABLE_STATUSES, failure.status)),
     Option.map((failure) =>
-      P.isTagged(failure, "Routed")
-        ? Option.match(Arr.head(failure.errors), {
+      Predicate.isTagged(failure, "Routed")
+        ? Option.match(Array.head(failure.errors), {
             onNone: () => fallback,
             onSome: (error) => detailOf(error, fallback),
           })
@@ -75,6 +77,6 @@ export const withFailureParams = (
   params: Readonly<Record<string, string>>,
 ): string => {
   const url = new URL(target, "http://localhost");
-  Arr.forEach(R.toEntries(params), ([key, value]) => url.searchParams.set(key, value));
+  Array.forEach(Record.toEntries(params), ([key, value]) => url.searchParams.set(key, value));
   return url.pathname + url.search;
 };

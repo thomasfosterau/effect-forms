@@ -6,10 +6,10 @@
  */
 
 import type { Summary } from "@thomasfosterau/effect-forms";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { isControl } from "./Validity.ts";
 
 /** Where focus goes when a submission fails: the first invalid field, the error summary, or nowhere. */
@@ -47,8 +47,8 @@ const byId = (form: HTMLFormElement, id: string): Option.Option<HTMLElement> =>
 
 /** The first of `form`'s controls named `name`, for an input that carries no field id. */
 const byName = (form: HTMLFormElement, name: string): Option.Option<HTMLElement> =>
-  Arr.findFirst(
-    Arr.fromIterable(form.elements),
+  Array.findFirst(
+    Array.fromIterable(form.elements),
     (element): element is HTMLElement =>
       element instanceof HTMLElement &&
       element.getAttribute("name") === name &&
@@ -56,9 +56,9 @@ const byName = (form: HTMLFormElement, name: string): Option.Option<HTMLElement>
   );
 
 /** Document order, by position in the tree. */
-const documentOrder: Order.Order<Node> = Order.make((a, b) => {
-  if (a === b) return 0;
-  return a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
+const documentOrder: Order.Order<Node> = Order.make((left, right) => {
+  if (left === right) return 0;
+  return left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
 });
 
 /**
@@ -70,13 +70,13 @@ export const firstInvalid = (
   entries: ReadonlyArray<Summary.Entry>,
   inputName: (entry: Summary.Entry) => string,
 ): Option.Option<Destination> => {
-  const inputs = Arr.map(entries, (entry) =>
+  const inputs = Array.map(entries, (entry) =>
     Option.flatMap(byId(form, entry.fieldId), focusableIn).pipe(
       Option.orElse(() => byName(form, inputName(entry))),
     ),
   );
   return Option.map(
-    Arr.head(Arr.sort(Arr.getSomes(inputs), documentOrder)),
+    Array.head(Array.sort(Array.getSomes(inputs), documentOrder)),
     (element): Destination => ({ element, block: "center" }),
   );
 };
@@ -89,8 +89,8 @@ export const summaryOf = (form: HTMLFormElement, id: string): Option.Option<Dest
 const prefersReducedMotion = (element: HTMLElement): boolean => {
   const view = element.ownerDocument.defaultView;
   return (
-    P.isNotNull(view) &&
-    P.isFunction(view.matchMedia) &&
+    Predicate.isNotNull(view) &&
+    Predicate.isFunction(view.matchMedia) &&
     view.matchMedia("(prefers-reduced-motion: reduce)").matches
   );
 };

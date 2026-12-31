@@ -6,7 +6,7 @@
  */
 import { Focus } from "@thomasfosterau/effect-forms";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { formStateOf, issuesFor, rootIssuesOf, valueOf } from "../../src/kit/FormStateReaders.ts";
 
@@ -47,7 +47,7 @@ describe("formStateOf", () => {
 
   it("drops a malformed error tree rather than the whole state", () => {
     const state = formStateOf({ form: { data: { name: "Balcony" }, errors: { name: [3] } } });
-    expect(Option.exists(state, ({ errors }) => P.isUndefined(errors))).toBe(true);
+    expect(Option.exists(state, ({ errors }) => Predicate.isUndefined(errors))).toBe(true);
     expect(valueOf(state, field.key("name"))).toBe("Balcony");
   });
 

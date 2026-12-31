@@ -14,8 +14,8 @@ import {
   State,
   Submission,
 } from "@thomasfosterau/effect-forms";
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
 
 // Terse local aliases onto the namespaced core exports.
 type FormActionResult<A, Message = unknown> = Result.FormActionResult<A, Message>;
@@ -29,7 +29,7 @@ const { failure, success } = Result;
  */
 export function objectToEntries(data: Path.FormValue, prefix = ""): Array<[string, string]> {
   return FormBody.toEntries(data, prefix).filter((entry): entry is [string, string] =>
-    P.isString(entry[1]),
+    Predicate.isString(entry[1]),
   );
 }
 
@@ -47,7 +47,10 @@ const ACTION_RESULT_TAGS = ["Success", "Failure", "Redirect", "Error"] as const;
  * expectation of the server's response, not verified here.
  */
 function isActionResult<A, Message>(value: unknown): value is FormActionResult<A, Message> {
-  return P.isObjectOrArray(value) && Arr.some(ACTION_RESULT_TAGS, (tag) => P.isTagged(value, tag));
+  return (
+    Predicate.isObjectOrArray(value) &&
+    Array.some(ACTION_RESULT_TAGS, (tag) => Predicate.isTagged(value, tag))
+  );
 }
 
 /**
@@ -55,7 +58,9 @@ function isActionResult<A, Message>(value: unknown): value is FormActionResult<A
  * checked: `A` / `Message` are the caller's declared expectation, not verified.
  */
 function isFormState<A, Message>(value: unknown): value is FormState<A, Message> {
-  return P.isObjectOrArray(value) && "isValid" in value && "data" in value && "errors" in value;
+  return (
+    Predicate.isObjectOrArray(value) && "isValid" in value && "data" in value && "errors" in value
+  );
 }
 
 /**

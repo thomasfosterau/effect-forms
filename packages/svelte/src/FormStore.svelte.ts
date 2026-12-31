@@ -31,7 +31,7 @@ import {
   Summary,
   Validate,
 } from "@thomasfosterau/effect-forms";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -40,10 +40,10 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as RcRef from "effect/RcRef";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import type * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -135,7 +135,7 @@ export type LensAt<A, V> = Focus.Lens<A, V> | ((root: Focus.Lens<A, A>) => Focus
 function resolveAt<A, V>(at: LensAt<A, V>, root: Focus.Lens<A, A>): Focus.Lens<A, V>;
 function resolveAt<A, V>(at: At<A, V>, root: Focus.Lens<A, A>): Focus.Focus<A, V>;
 function resolveAt<A, V>(at: At<A, V>, root: Focus.Lens<A, A>): Focus.Focus<A, V> {
-  return P.isFunction(at) ? at(root) : at;
+  return Predicate.isFunction(at) ? at(root) : at;
 }
 
 /** Per-field state exposed on a {@link FieldHandle}, mirroring TanStack Form's field meta. */
@@ -270,7 +270,7 @@ export class FieldHandle<A extends Path.FormValue, V> {
       onblur: this.handleBlur,
     };
     if (inputType !== undefined) attributes.type = inputType;
-    if (Arr.isReadonlyArrayNonEmpty(this.visibleErrors)) attributes["aria-invalid"] = "true";
+    if (Array.isReadonlyArrayNonEmpty(this.visibleErrors)) attributes["aria-invalid"] = "true";
     // Constraints for some other input would make ticking the box compulsory.
     const isOverridden = inputType === "checkbox" && derived !== "checkbox";
     return isOverridden ? attributes : { ...constraints, ...attributes };
@@ -338,14 +338,14 @@ export interface Submission<A, Message> {
 
 /** `files` as the `FileList` an input takes, or `null` where there is none to build (on a server). */
 const toFileList = (files: ReadonlyArray<File>): HTMLInputElement["files"] => {
-  if (P.isUndefined(globalThis.DataTransfer)) return null;
+  if (Predicate.isUndefined(globalThis.DataTransfer)) return null;
   const transfer = new DataTransfer();
   files.forEach((file) => transfer.items.add(file));
   return transfer.files;
 };
 
 const isFile = <T>(value: T): value is T & File =>
-  !P.isUndefined(globalThis.File) && value instanceof File;
+  !Predicate.isUndefined(globalThis.File) && value instanceof File;
 
 /**
  * `files` as a file field that has `held` holds them: a list where the field is
@@ -357,7 +357,7 @@ function asFieldValue(
   files: ReadonlyArray<File>,
   isList: boolean,
 ): Path.FormValue {
-  return isList || Option.exists(held, Arr.isArray) ? files : files[0];
+  return isList || Option.exists(held, Array.isArray) ? files : files[0];
 }
 
 /** How a {@link FilesHandle} reads and writes its field. */
@@ -402,7 +402,7 @@ export class FilesHandle {
   }
 
   set list(files: HTMLInputElement["files"]) {
-    this.value = Arr.fromIterable(files ?? []);
+    this.value = Array.fromIterable(files ?? []);
   }
 }
 
@@ -592,7 +592,7 @@ const defaultSubmit = <A, Message>(
     ),
     Effect.mapError((error) =>
       submissionFailed(
-        P.isTagged(error.reason, "TransportError") ? (error.reason.cause ?? error) : error,
+        Predicate.isTagged(error.reason, "TransportError") ? (error.reason.cause ?? error) : error,
       ),
     ),
     // The `fetch` in place at submit time, as a direct call would use (the
@@ -798,12 +798,12 @@ export class FormStore<
       onNone: () => [],
       onSome: (id) => [
         hiddenInput(this.#inputName([Steps.fieldName]), id),
-        ...Arr.map(this.#entriesElsewhere(), ([name, value]) => this.#hiddenEntry(name, value)),
+        ...Array.map(this.#entriesElsewhere(), ([name, value]) => this.#hiddenEntry(name, value)),
       ],
     }),
   );
   /** Whether any async field validator or `refineEffect` run is currently in flight. */
-  readonly isValidating: boolean = $derived(!R.isEmptyReadonlyRecord(this.#validating));
+  readonly isValidating: boolean = $derived(!Record.isEmptyReadonlyRecord(this.#validating));
   /** Whether the form has ever been submitted (attempted). */
   readonly isSubmitted: boolean = $derived(this.submissionAttempts > 0);
   /** Whether the most recently *completed* submission succeeded. `false` before any submit completes. */
@@ -895,7 +895,7 @@ export class FormStore<
     const { schema, mode, validationFormat, resetForm, delayMs } = options;
     const controllerOptions: Mutable<Controller.ControllerOptions<A>> = {
       ...this.#wholeFormOptions(options),
-      validators: Arr.map(options.validators?.(this.root) ?? [], (bound) =>
+      validators: Array.map(options.validators?.(this.root) ?? [], (bound) =>
         this.#withServices(bound),
       ),
       onAutoSubmit: Effect.sync(() => {
@@ -958,15 +958,16 @@ export class FormStore<
 
   /** Whether `path` is a file field's, or runs through one (to a member of a file's descriptor). */
   #isInFileField(path: FormPath): boolean {
-    return Arr.some(
+    return Array.some(
       path,
-      (_, i) => Constraints.constraintAt(this.constraints, Arr.take(path, i + 1)).type === "file",
+      (_, index) =>
+        Constraints.constraintAt(this.constraints, Array.take(path, index + 1)).type === "file",
     );
   }
 
   /** What the fields outside the step on show hold, as they would post, files aside. */
   #entriesElsewhere(): ReadonlyArray<readonly [string, string]> {
-    return Arr.filter(objectToEntries(this.data), ([name]) => {
+    return Array.filter(objectToEntries(this.data), ([name]) => {
       const path = Path.fromString(name);
       return !this.#isOnShow(path) && !this.#isInFileField(path);
     });
@@ -1164,7 +1165,7 @@ export class FormStore<
   /** What an input of `type` posts for the field at `path`. */
   #posts(path: FormPath, type?: HTMLInputTypeAttribute): RemoteInput {
     const isList =
-      Arr.isArray(
+      Array.isArray(
         getAt(
           untrack(() => this.data),
           path,
@@ -1180,9 +1181,9 @@ export class FormStore<
     if (Option.isNone(this.#remote)) return hiddenInput(name, value);
     const path = Path.fromString(name);
     const held = getAt(this.data, path);
-    if (P.isBoolean(held))
+    if (Predicate.isBoolean(held))
       return hiddenInput(this.#inputName(path, "checkbox"), held ? "on" : "off");
-    return hiddenInput(this.#inputName(path, P.isNumber(held) ? "number" : "text"), value);
+    return hiddenInput(this.#inputName(path, Predicate.isNumber(held) ? "number" : "text"), value);
   }
 
   /** The name of the field `control` is an input of. */
@@ -1215,7 +1216,7 @@ export class FormStore<
 
   /** Whether any message sits at or beneath the field `at` names. */
   hasErrorsAt<V>(at: At<A, V>): boolean {
-    return Arr.isReadonlyArrayNonEmpty(this.errorsUnder(at));
+    return Array.isReadonlyArrayNonEmpty(this.errorsUnder(at));
   }
 
   /** Whether the async validator(s) of the field `at` names are currently running. */
@@ -1282,7 +1283,7 @@ export class FormStore<
 
   /** Every message on the fields of step `id`, shown or not: for marking it in a list of steps. */
   stepErrors(id: string): ReadonlyArray<FormIssue> {
-    return Arr.filter(Errors.flattenErrors(this.#mergedErrors), ({ path }) =>
+    return Array.filter(Errors.flattenErrors(this.#mergedErrors), ({ path }) =>
       Option.contains(Steps.ofPath(this.#steps, path), id),
     );
   }
@@ -1311,9 +1312,9 @@ export class FormStore<
     const focus = resolveAt(at, this.root);
     return new FilesHandle({
       read: () =>
-        Arr.filter(
-          Arr.flatMap(Option.toArray(focus.getOption(this.data)), (held) =>
-            Arr.isArray(held) ? held : [held],
+        Array.filter(
+          Array.flatMap(Option.toArray(focus.getOption(this.data)), (held) =>
+            Array.isArray(held) ? held : [held],
           ),
           isFile,
         ),
@@ -1394,7 +1395,7 @@ export class FormStore<
           const summary = this.errorSummary;
           return (control) => {
             const name = this.#fieldName(control);
-            return Arr.findFirst(summary, (entry) => entry.name === name).pipe(
+            return Array.findFirst(summary, (entry) => entry.name === name).pipe(
               Option.map((entry) => entry.message),
             );
           };
@@ -1415,7 +1416,7 @@ export class FormStore<
         controls: () => [control],
         pathOf: () => focus.path,
         errors: () => {
-          const message = Arr.head(this.visibleErrorsAt(focus));
+          const message = Array.head(this.visibleErrorsAt(focus));
           return () => message;
         },
       });
@@ -1427,7 +1428,7 @@ export class FormStore<
     if (report !== "native") {
       $effect(() => {
         const read = (): void => {
-          Arr.forEach(source.controls(), (control) =>
+          Array.forEach(source.controls(), (control) =>
             this.#reportInput(
               source.pathOf(control),
               issueOf(control, this.#options.validityMessages),
@@ -1438,7 +1439,7 @@ export class FormStore<
         untrack(read);
         return () => {
           target.removeEventListener("input", read);
-          Arr.forEach(source.controls(), (control) =>
+          Array.forEach(source.controls(), (control) =>
             this.#reportInput(source.pathOf(control), Option.none()),
           );
         };
@@ -1446,7 +1447,7 @@ export class FormStore<
     }
     if (report === "store") return;
     const mirror = (messageOf: (control: Control) => Option.Option<string>): void =>
-      Arr.forEach(source.controls(), (control) =>
+      Array.forEach(source.controls(), (control) =>
         control.setCustomValidity(Option.getOrElse(messageOf(control), () => "")),
       );
     const clear = (): void => mirror(() => Option.none());
@@ -1464,7 +1465,7 @@ export class FormStore<
 
   /** Tell the controller what an input finds wrong with its text, if that has changed. */
   #reportInput(path: FormPath, issue: Option.Option<Controller.InputIssue>): void {
-    const known = R.get(this.#projected.inputIssues, Path.toString(path));
+    const known = Record.get(this.#projected.inputIssues, Path.toString(path));
     const isKnown = Option.match(issue, {
       onNone: () => Option.isNone(known),
       onSome: ({ message }) => Option.exists(known, (last) => last.message === message),
@@ -1526,8 +1527,8 @@ export class FormStore<
       return Option.none();
     }
     if (!listeners.fields) return Option.some(listeners);
-    const fields = R.fromEntries(
-      Arr.map(R.toEntries(listeners.fields), ([key, field]): [string, FieldListener] => [
+    const fields = Record.fromEntries(
+      Array.map(Record.toEntries(listeners.fields), ([key, field]): [string, FieldListener] => [
         key,
         field.onChange
           ? {
@@ -1645,7 +1646,7 @@ export class FormStore<
   #defaultItem(path: FormPath): Field.BlankValue {
     if (this.#options.schema) return Field.defaultItemAt(this.#options.schema, path);
     const fields = this.#options.fields;
-    if (fields && path.length === 1 && P.isString(path[0])) {
+    if (fields && path.length === 1 && Predicate.isString(path[0])) {
       const def = fields[path[0]];
       if (def && Field.isArrayFieldDef(def)) return Field.defaultValue(def.itemSchema);
     }
@@ -1732,7 +1733,7 @@ export class FormStore<
         attempt(() => {
           this.#project();
           if (onRedirect) onRedirect({ location });
-          else if (!P.isUndefined(globalThis.window)) window.location.assign(location);
+          else if (!Predicate.isUndefined(globalThis.window)) window.location.assign(location);
         }),
       onError: (error) =>
         Effect.sync(() => {
@@ -1814,7 +1815,7 @@ export class FormStore<
     if (handler) {
       return Effect.tryPromise({ try: async () => handler(this.data), catch: submissionFailed });
     }
-    const action = node.action || (P.isUndefined(globalThis.location) ? "" : location.href);
+    const action = node.action || (Predicate.isUndefined(globalThis.location) ? "" : location.href);
     if (submit) {
       return Effect.tryPromise({
         try: async () => submit(formData, action, node),
@@ -1886,7 +1887,7 @@ export class FormStore<
     }
     node.addEventListener("submit", beforeSubmit);
     const wiring = remote.enhance((submission) => this.#submitRemote(node, submitter, submission));
-    const detach = Arr.map(Object.getOwnPropertySymbols(wiring), (key) => wiring[key]?.(node));
+    const detach = Array.map(Object.getOwnPropertySymbols(wiring), (key) => wiring[key]?.(node));
     node.addEventListener("submit", afterSubmit);
     // SvelteKit warns in development of issues nothing has read.
     const stopReading = $effect.root(() => {
@@ -1896,7 +1897,7 @@ export class FormStore<
       stopReading();
       node.removeEventListener("submit", beforeSubmit);
       node.removeEventListener("submit", afterSubmit);
-      Arr.forEach(detach, (run) => run?.());
+      Array.forEach(detach, (run) => run?.());
     };
   }
 
@@ -1946,7 +1947,7 @@ export class FormStore<
     const beforeUnload = (event: BeforeUnloadEvent): void => {
       if (this.#options.taintedMessage && this.isTainted) event.preventDefault();
     };
-    if (this.#options.taintedMessage && !P.isUndefined(globalThis.window)) {
+    if (this.#options.taintedMessage && !Predicate.isUndefined(globalThis.window)) {
       window.addEventListener("beforeunload", beforeUnload);
     }
 
@@ -1975,7 +1976,7 @@ export class FormStore<
     return {
       destroy: () => {
         stopSubmitting();
-        if (!P.isUndefined(globalThis.window))
+        if (!Predicate.isUndefined(globalThis.window))
           window.removeEventListener("beforeunload", beforeUnload);
         stopWatching();
         this.#dispatch(Controller.cancel);
@@ -2236,15 +2237,23 @@ export function createForm<
   type Leading<T> = readonly [T, ...ReadonlyArray<unknown>];
   type Trailing<T> = readonly [unknown, T];
   const isBuilder = (
-    a: Args,
-  ): a is Extract<Args, Leading<FormBuilder.FormBuilder<F> | FormBuilder.FormBuilder<F, R>>> =>
-    FormBuilder.isFormBuilder(a[0]);
-  const isSeed = (a: Args): a is Extract<Args, Leading<FormSeed<S>>> =>
-    P.hasProperty(a[0], "schema") && P.hasProperty(a[0], "defaults");
-  const hasLayer = (a: Args): a is Extract<Args, Trailing<WithLayer<R>>> =>
-    a[1]?.layer !== undefined;
-  const hasDefaults = (a: Args): a is Extract<Args, Trailing<WithDefaults<F>>> =>
-    P.hasProperty(a[1], "defaults") && a[1].defaults !== undefined;
+    createFormArgs: Args,
+  ): createFormArgs is Extract<
+    Args,
+    Leading<FormBuilder.FormBuilder<F> | FormBuilder.FormBuilder<F, R>>
+  > => FormBuilder.isFormBuilder(createFormArgs[0]);
+  const isSeed = (createFormArgs: Args): createFormArgs is Extract<Args, Leading<FormSeed<S>>> =>
+    Predicate.hasProperty(createFormArgs[0], "schema") &&
+    Predicate.hasProperty(createFormArgs[0], "defaults");
+  const hasLayer = (
+    createFormArgs: Args,
+  ): createFormArgs is Extract<Args, Trailing<WithLayer<R>>> =>
+    createFormArgs[1]?.layer !== undefined;
+  const hasDefaults = (
+    createFormArgs: Args,
+  ): createFormArgs is Extract<Args, Trailing<WithDefaults<F>>> =>
+    Predicate.hasProperty(createFormArgs[1], "defaults") &&
+    createFormArgs[1].defaults !== undefined;
 
   if (isBuilder(args)) {
     if (hasDefaults(args)) {

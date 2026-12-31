@@ -10,8 +10,8 @@
   // svelte-ignore state_referenced_locally
   onstore?.(form);
 
-  const quantity = form.field((o) => o.key("quantity"));
-  const email = form.field((o) => o.key("email"));
+  const quantity = form.field((lens) => lens.key("quantity"));
+  const email = form.field((lens) => lens.key("email"));
   // svelte-ignore state_referenced_locally
   const isPerField = report === "fields";
   // svelte-ignore state_referenced_locally

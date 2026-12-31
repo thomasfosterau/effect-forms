@@ -4,8 +4,8 @@
  * the check before an upload. Integration tests over a stubbed transport.
  */
 import { type Path, Result, State } from "@thomasfosterau/effect-forms";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { enhanceForm } from "../src/kit/Enhance.ts";
@@ -20,7 +20,7 @@ const nativeClone = globalThis.structuredClone;
 const cloneWithFiles = (value: Path.FormValue): Path.FormValue => {
   if (value instanceof File) return value;
   if (Array.isArray(value)) return value.map(cloneWithFiles);
-  return P.isObject(value) ? R.map({ ...value }, cloneWithFiles) : nativeClone(value);
+  return Predicate.isObject(value) ? Record.map({ ...value }, cloneWithFiles) : nativeClone(value);
 };
 beforeEach(() => void vi.stubGlobal("structuredClone", cloneWithFiles));
 
@@ -80,7 +80,7 @@ describe("form.files", () => {
   it("puts what the data holds in the input", () => {
     const { store } = mountUpload();
     choose("attachments", [pdf, png]);
-    const files = store.files((o) => o.key("attachments"));
+    const files = store.files((lens) => lens.key("attachments"));
     files.value = files.value.slice(1);
     flushSync();
     expect(namesIn("attachments")).toEqual(["me.png"]);
@@ -111,8 +111,10 @@ describe("checking files before an upload", () => {
     choose("avatar", [new File(["12345678901"], "big.png", { type: "image/png" })]);
     choose("attachments", [png]);
     expect(store.validate()).toBe(false);
-    expect(store.errorsAt((o) => o.key("avatar"))).toEqual(["Expected a file of at most 10 bytes"]);
-    expect(store.errorsAt((o) => o.key("attachments"))).toEqual([
+    expect(store.errorsAt((lens) => lens.key("avatar"))).toEqual([
+      "Expected a file of at most 10 bytes",
+    ]);
+    expect(store.errorsAt((lens) => lens.key("attachments"))).toEqual([
       "me.png: expected a file of type .pdf",
     ]);
   });

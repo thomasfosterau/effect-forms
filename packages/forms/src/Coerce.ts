@@ -17,7 +17,7 @@
  * @module effect-forms/Coerce
  */
 
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as TriState from "@thomasfosterau/effect-ext/TriState";
 
 /**
@@ -105,7 +105,7 @@ export function numberFromField(
   { nullable = false }: { readonly nullable?: boolean } = {},
 ): TriState.TriState<number> {
   const coerced = nullable ? trimToClear(raw) : trimToCarryForward(raw);
-  return P.isTagged(coerced, "Assign") ? TriState.assign(Number(coerced.value)) : coerced;
+  return Predicate.isTagged(coerced, "Assign") ? TriState.assign(Number(coerced.value)) : coerced;
 }
 
 /**

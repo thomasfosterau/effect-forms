@@ -7,11 +7,11 @@
  * @module effect-forms/FormBuilder
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import type { FieldsRecord } from "./Field.ts";
@@ -154,7 +154,7 @@ export interface FormBuilder<
    * no step names belongs to the last. Throws when two steps share an id.
    */
   steps<const Id extends string>(
-    steps: Arr.NonEmptyReadonlyArray<Step<Id, keyof F & string>>,
+    steps: Array.NonEmptyReadonlyArray<Step<Id, keyof F & string>>,
   ): FormBuilder<F, RefineR, Id>;
 }
 
@@ -168,8 +168,8 @@ class DuplicateStepError extends Schema.TaggedError<
 const distinctSteps = <Id extends string>(
   steps: ReadonlyArray<Step<Id>>,
 ): ReadonlyArray<Step<Id>> => {
-  const ids = Arr.map(steps, (step) => step.id);
-  const repeated = Arr.findFirst(ids, (id, i) => ids.indexOf(id) !== i);
+  const ids = Array.map(steps, (step) => step.id);
+  const repeated = Array.findFirst(ids, (id, index) => ids.indexOf(id) !== index);
   if (Option.isSome(repeated)) {
     throw new DuplicateStepError({ message: `Two steps of the form are "${repeated.value}"` });
   }
@@ -216,7 +216,7 @@ type ScopedArgs<F extends Schema.Struct.Fields, K extends keyof F & string, O> =
 /** Whether the refinement names its fields. */
 const isScopedArgs = <F extends Schema.Struct.Fields, K extends keyof F & string, O>(
   args: RefineArgs<F, K, O>,
-): args is ScopedArgs<F, K, O> => !P.isFunction(args[0]);
+): args is ScopedArgs<F, K, O> => !Predicate.isFunction(args[0]);
 
 /** A builder of `parts`, its methods closing over them. */
 function build<F extends Schema.Struct.Fields, RefineR, StepId extends string>(
@@ -227,7 +227,7 @@ function build<F extends Schema.Struct.Fields, RefineR, StepId extends string>(
     refinement: Refinement<R2>,
   ): FormBuilder<F, RefineR | R2, StepId> =>
     build<F, RefineR | R2, StepId>({ ...parts, refinements: [...refinements, refinement] });
-  const everyField: RefinementScope = { fields: R.keys(structFields), isScoped: false };
+  const everyField: RefinementScope = { fields: Record.keys(structFields), isScoped: false };
 
   return {
     [TypeId]: TypeId,
@@ -238,14 +238,14 @@ function build<F extends Schema.Struct.Fields, RefineR, StepId extends string>(
     addField: <K extends string, S extends Schema.Top>(key: K, schema: S) =>
       build<F & { readonly [key in K]: S }, RefineR, StepId>({
         ...parts,
-        fields: { ...fields, ...R.singleton(key, Field.makeField(key, schema)) },
-        structFields: { ...structFields, ...R.singleton(key, schema) },
+        fields: { ...fields, ...Record.singleton(key, Field.makeField(key, schema)) },
+        structFields: { ...structFields, ...Record.singleton(key, schema) },
       }),
     addArrayField: <K extends string, S extends Schema.Top>(key: K, itemSchema: S) =>
       build<F & { readonly [key in K]: Schema.$Array<S> }, RefineR, StepId>({
         ...parts,
-        fields: { ...fields, ...R.singleton(key, Field.makeArrayField(key, itemSchema)) },
-        structFields: { ...structFields, ...R.singleton(key, Schema.Array(itemSchema)) },
+        fields: { ...fields, ...Record.singleton(key, Field.makeArrayField(key, itemSchema)) },
+        structFields: { ...structFields, ...Record.singleton(key, Schema.Array(itemSchema)) },
       }),
     merge: <F2 extends Schema.Struct.Fields, R2, StepId2 extends string>(
       other: FormBuilder<F2, R2, StepId2>,
@@ -286,14 +286,16 @@ function build<F extends Schema.Struct.Fields, RefineR, StepId extends string>(
       );
     },
     steps: <const Id extends string>(
-      steps: Arr.NonEmptyReadonlyArray<Step<Id, keyof F & string>>,
+      steps: Array.NonEmptyReadonlyArray<Step<Id, keyof F & string>>,
     ) => build<F, RefineR, Id>({ ...parts, stepList: distinctSteps(steps) }),
   };
 }
 
-/** Whether `u` is a {@link FormBuilder}. */
-export const isFormBuilder = (u: unknown): u is FormBuilder<Schema.Struct.Fields, unknown> =>
-  P.isObjectOrArray(u) && P.hasProperty(u, TypeId);
+/** Whether `input` is a {@link FormBuilder}. */
+export const isFormBuilder = (
+  input: unknown,
+): input is FormBuilder<Schema.Struct.Fields, unknown> =>
+  Predicate.isObjectOrArray(input) && Predicate.hasProperty(input, TypeId);
 
 /** The struct fields of a builder with no fields yet — what {@link make} starts from. */
 export type NoFields = { readonly [key in never]: Schema.Top };
@@ -320,8 +322,8 @@ export function buildSchema<F extends Schema.Struct.Fields, RefineR>(
   self: FormBuilder<F, RefineR>,
 ): Schema.Struct<F> {
   // Checks leave `Type` and `Encoded` unchanged.
-  return Arr.reduce(self.refinements, Schema.Struct(self.structFields), (refined, refinement) =>
-    P.isTagged(refinement, "sync")
+  return Array.reduce(self.refinements, Schema.Struct(self.structFields), (refined, refinement) =>
+    Predicate.isTagged(refinement, "sync")
       ? refined.check(Schema.makeFilter(refinement.run, refinement.annotations))
       : refined,
   );
@@ -331,8 +333,8 @@ export function buildSchema<F extends Schema.Struct.Fields, RefineR>(
 export function asyncRefinements<F extends Schema.Struct.Fields, RefineR>(
   self: FormBuilder<F, RefineR>,
 ): ReadonlyArray<(values: Values<F>) => Effect.Effect<Schema.FilterOutput, never, RefineR>> {
-  return Arr.flatMap(self.refinements, (refinement) =>
-    P.isTagged(refinement, "async") ? [refinement.run] : [],
+  return Array.flatMap(self.refinements, (refinement) =>
+    Predicate.isTagged(refinement, "async") ? [refinement.run] : [],
   );
 }
 
@@ -355,11 +357,11 @@ export function runAsyncRefinements<F extends Schema.Struct.Fields, RefineR>(
   self: FormBuilder<F, RefineR>,
   values: Values<F>,
 ): Effect.Effect<ReadonlyArray<FormIssue>, never, RefineR> {
-  return Arr.match(asyncRefinements(self), {
+  return Array.match(asyncRefinements(self), {
     onEmpty: (): Effect.Effect<ReadonlyArray<FormIssue>, never, RefineR> => Effect.succeed([]),
     onNonEmpty: (refinements) =>
       Effect.forEach(refinements, (fn) => fn(values), { concurrency: "unbounded" }).pipe(
-        Effect.map((outputs) => Arr.flatMap(outputs, issuesFromFilterOutput)),
+        Effect.map((outputs) => Array.flatMap(outputs, issuesFromFilterOutput)),
         Effect.withSpan("effect-forms/FormBuilder.runAsyncRefinements"),
       ),
   });

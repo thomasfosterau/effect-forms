@@ -24,12 +24,12 @@
 import type { Component } from "svelte";
 import { Command, type Validate } from "@thomasfosterau/effect-forms";
 import type { FormSchema } from "./FormStore.svelte.ts";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 
 /** A render-time message thunk — pass the message function itself, uncalled. */
@@ -286,7 +286,7 @@ const validateSelectEntry = (entry: SelectEntry, field: Command.FieldPlan): void
   const missingLabels = (field.options ?? []).filter(
     (value) => !Object.prototype.hasOwnProperty.call(entry.options.optionLabels, value),
   );
-  if (Arr.isReadonlyArrayNonEmpty(missingLabels)) {
+  if (Array.isReadonlyArrayNonEmpty(missingLabels)) {
     throw new EntityFormDefinitionError({
       message: `defineEntityForm: entry "${entry.key}" is missing optionLabels for: ${missingLabels.join(", ")}`,
     });
@@ -307,12 +307,14 @@ export const defineEntityForm = <C extends CommandStructLike, U extends CommandS
   const withoutOmitted = (struct: CommandStructLike): CommandStructLike =>
     HashSet.size(omitted) === 0
       ? struct
-      : { fields: R.filter(struct.fields, (_, key) => !HashSet.has(omitted, key)) };
+      : { fields: Record.filter(struct.fields, (_, key) => !HashSet.has(omitted, key)) };
   const plan = Command.plan(withoutOmitted(options.create), withoutOmitted(options.update));
   const entries = build(builders);
 
-  const byKey = HashMap.fromIterable(Arr.map(plan.fields, (field) => [field.key, field] as const));
-  const declared = Arr.reduce(entries, HashSet.empty<string>(), (seen, entry) => {
+  const byKey = HashMap.fromIterable(
+    Array.map(plan.fields, (field) => [field.key, field] as const),
+  );
+  const declared = Array.reduce(entries, HashSet.empty<string>(), (seen, entry) => {
     const field = HashMap.get(byKey, entry.key);
     if (Option.isNone(field)) {
       throw new EntityFormDefinitionError({
@@ -324,21 +326,21 @@ export const defineEntityForm = <C extends CommandStructLike, U extends CommandS
         message: `defineEntityForm: entry "${entry.key}" is declared twice`,
       });
     }
-    if (P.isTagged(entry, "select")) validateSelectEntry(entry, field.value);
+    if (Predicate.isTagged(entry, "select")) validateSelectEntry(entry, field.value);
     return HashSet.add(seen, entry.key);
   });
-  const missing = Arr.map(
-    Arr.filter(plan.fields, (field) => !HashSet.has(declared, field.key)),
+  const missing = Array.map(
+    Array.filter(plan.fields, (field) => !HashSet.has(declared, field.key)),
     (field) => field.key,
   );
-  if (Arr.isReadonlyArrayNonEmpty(missing)) {
+  if (Array.isReadonlyArrayNonEmpty(missing)) {
     throw new EntityFormDefinitionError({
       message: `defineEntityForm: command fields not declared by any entry: ${missing.join(", ")} — declare or explicitly widget them`,
     });
   }
 
   const entriesFor = (mode: "create" | "update") =>
-    Arr.filter(entries, (entry) =>
+    Array.filter(entries, (entry) =>
       Option.exists(HashMap.get(byKey, entry.key), (field) =>
         mode === "create" ? field.inCreate : field.inUpdate,
       ),

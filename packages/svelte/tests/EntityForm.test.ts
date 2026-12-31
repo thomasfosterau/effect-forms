@@ -56,12 +56,15 @@ const decodeInput = (input: EntityFormInput) => Schema.decodeUnknownSync(input);
 
 const submit = { create: () => "Create thing", update: () => "Save changes" };
 
-const definition = defineEntityForm({ create: CreateThing, update: UpdateThing, submit }, (f) => [
-  f.custom("parentId", Picker, () => ({ label: "Parent" }), { gate: true }),
-  f.text("title", { label: () => "Title", required: true }),
-  f.text("note", { label: () => "Note" }),
-  f.rows("rows", RowsWidget, () => ({ label: "Rows" })),
-]);
+const definition = defineEntityForm(
+  { create: CreateThing, update: UpdateThing, submit },
+  (entryBuilders) => [
+    entryBuilders.custom("parentId", Picker, () => ({ label: "Parent" }), { gate: true }),
+    entryBuilders.text("title", { label: () => "Title", required: true }),
+    entryBuilders.text("note", { label: () => "Note" }),
+    entryBuilders.rows("rows", RowsWidget, () => ({ label: "Rows" })),
+  ],
+);
 
 describe("defineEntityForm", () => {
   it("keeps declaration order and exposes the plan per entry", () => {
@@ -87,7 +90,10 @@ describe("defineEntityForm", () => {
         }),
         submit,
       },
-      (f) => [f.text("title", { label: () => "Title" }), f.text("note", { label: () => "Note" })],
+      (entryBuilders) => [
+        entryBuilders.text("title", { label: () => "Title" }),
+        entryBuilders.text("note", { label: () => "Note" }),
+      ],
     );
     expect(serverAssigned.entriesFor("create").map((entry: EntityFormEntry) => entry.key)).toEqual([
       "title",
@@ -105,18 +111,18 @@ describe("defineEntityForm", () => {
         { create: CreateThing, update: UpdateThing, submit, omit: ["note"] },
         // "note" stays a valid key at the type level but is omitted from the
         // plan, which reaches the runtime unknown-key guard under test.
-        (f) => [f.text("note", { label: () => "x" })],
+        (entryBuilders) => [entryBuilders.text("note", { label: () => "x" })],
       ),
     ).toThrow('entry "note" is not a field');
     expect(() =>
-      defineEntityForm({ create: CreateThing, update: UpdateThing, submit }, (f) => [
-        f.text("title", { label: () => "x" }),
-        f.text("title", { label: () => "x" }),
+      defineEntityForm({ create: CreateThing, update: UpdateThing, submit }, (entryBuilders) => [
+        entryBuilders.text("title", { label: () => "x" }),
+        entryBuilders.text("title", { label: () => "x" }),
       ]),
     ).toThrow("declared twice");
     expect(() =>
-      defineEntityForm({ create: CreateThing, update: UpdateThing, submit }, (f) => [
-        f.text("title", { label: () => "x" }),
+      defineEntityForm({ create: CreateThing, update: UpdateThing, submit }, (entryBuilders) => [
+        entryBuilders.text("title", { label: () => "x" }),
       ]),
     ).toThrow("not declared by any entry: parentId, note, rows");
   });
@@ -150,11 +156,11 @@ describe("defineEntityForm", () => {
           create: { title: (raw) => TriState.assign(raw?.trim() || "Untitled") },
         },
       },
-      (f) => [
-        f.custom("parentId", Picker, () => ({})),
-        f.text("title", { label: () => "Title" }),
-        f.text("note", { label: () => "Note" }),
-        f.rows("rows", RowsWidget, () => ({})),
+      (entryBuilders) => [
+        entryBuilders.custom("parentId", Picker, () => ({})),
+        entryBuilders.text("title", { label: () => "Title" }),
+        entryBuilders.text("note", { label: () => "Note" }),
+        entryBuilders.rows("rows", RowsWidget, () => ({})),
       ],
     );
     const decode = decodeInput(withOverrides.createInput);
@@ -179,10 +185,10 @@ describe("defineEntityForm", () => {
         submit,
         omit: ["rows"],
       },
-      (f) => [
-        f.custom("parentId", Picker, () => ({ label: "Parent" }), { gate: true }),
-        f.text("title", { label: () => "Title", required: true }),
-        f.text("note", { label: () => "Note" }),
+      (entryBuilders) => [
+        entryBuilders.custom("parentId", Picker, () => ({ label: "Parent" }), { gate: true }),
+        entryBuilders.text("title", { label: () => "Title", required: true }),
+        entryBuilders.text("note", { label: () => "Note" }),
       ],
     );
     expect(withOmit.plan.fields.map((field) => field.key)).not.toContain("rows");
@@ -210,12 +216,12 @@ describe("defineEntityForm", () => {
     expect(() =>
       defineEntityForm(
         { create: CreateWithFlag, update: UpdateWithFlag, submit, omit: ["isActive"] },
-        (f) => [f.text("title", { label: () => "Title" })],
+        (entryBuilders) => [entryBuilders.text("title", { label: () => "Title" })],
       ),
     ).not.toThrow();
     const withFlag = defineEntityForm(
       { create: CreateWithFlag, update: UpdateWithFlag, submit, omit: ["isActive"] },
-      (f) => [f.text("title", { label: () => "Title" })],
+      (entryBuilders) => [entryBuilders.text("title", { label: () => "Title" })],
     );
     expect(withFlag.plan.fields.map((field) => field.key)).not.toContain("isActive");
   });
@@ -226,11 +232,11 @@ describe("defineEntityForm", () => {
     expect(() =>
       defineEntityForm(
         { create: CreateThing, update: UpdateThing, submit, omit: ["rows"] },
-        (f) => [
-          f.custom("parentId", Picker, () => ({}), { gate: true }),
-          f.text("title", { label: () => "Title" }),
-          f.text("note", { label: () => "Note" }),
-          f.rows("rows", RowsWidget, () => ({})),
+        (entryBuilders) => [
+          entryBuilders.custom("parentId", Picker, () => ({}), { gate: true }),
+          entryBuilders.text("title", { label: () => "Title" }),
+          entryBuilders.text("note", { label: () => "Note" }),
+          entryBuilders.rows("rows", RowsWidget, () => ({})),
         ],
       ),
     ).toThrow('entry "rows" is not a field');
@@ -241,12 +247,12 @@ describe("defineEntityForm", () => {
   it("declares a select entry without deriving option values on the entry itself", () => {
     const withStatus = defineEntityForm(
       { create: CreateWithStatus, update: UpdateWithStatus, submit },
-      (f) => [
-        f.text("title", { label: () => "Title" }),
-        f.select("status", { label: () => "Status", optionLabels: statusOptionLabels }),
+      (entryBuilders) => [
+        entryBuilders.text("title", { label: () => "Title" }),
+        entryBuilders.select("status", { label: () => "Status", optionLabels: statusOptionLabels }),
       ],
     );
-    const entry = withStatus.entries.find((e) => e.key === "status");
+    const entry = withStatus.entries.find((entityFormEntry) => entityFormEntry.key === "status");
     expect(entry).toMatchObject({ _tag: "select" });
     // Option values live on the plan (derived from the enum kind), not the entry.
     expect(entry).not.toHaveProperty("values");
@@ -256,21 +262,27 @@ describe("defineEntityForm", () => {
 
   it("throws at definition time when f.select targets a non-enum field", () => {
     expect(() =>
-      defineEntityForm({ create: CreateThing, update: UpdateThing, submit }, (f) => [
-        f.custom("parentId", Picker, () => ({}), { gate: true }),
-        f.select("title", { label: () => "Title", optionLabels: {} }),
-        f.text("note", { label: () => "Note" }),
-        f.rows("rows", RowsWidget, () => ({})),
+      defineEntityForm({ create: CreateThing, update: UpdateThing, submit }, (entryBuilders) => [
+        entryBuilders.custom("parentId", Picker, () => ({}), { gate: true }),
+        entryBuilders.select("title", { label: () => "Title", optionLabels: {} }),
+        entryBuilders.text("note", { label: () => "Note" }),
+        entryBuilders.rows("rows", RowsWidget, () => ({})),
       ]),
     ).toThrow('entry "title" is f.select but its command field is "text"-kind, not enum');
   });
 
   it("throws at definition time when optionLabels is missing a derived value", () => {
     expect(() =>
-      defineEntityForm({ create: CreateWithStatus, update: UpdateWithStatus, submit }, (f) => [
-        f.text("title", { label: () => "Title" }),
-        f.select("status", { label: () => "Status", optionLabels: { draft: () => "Draft" } }),
-      ]),
+      defineEntityForm(
+        { create: CreateWithStatus, update: UpdateWithStatus, submit },
+        (entryBuilders) => [
+          entryBuilders.text("title", { label: () => "Title" }),
+          entryBuilders.select("status", {
+            label: () => "Status",
+            optionLabels: { draft: () => "Draft" },
+          }),
+        ],
+      ),
     ).toThrow('entry "status" is missing optionLabels for: published');
   });
 
@@ -290,9 +302,12 @@ describe("defineEntityForm", () => {
     expect(() =>
       defineEntityForm(
         { create: CreateWithBuiltinLiteral, update: UpdateWithBuiltinLiteral, submit },
-        (f) => [
-          f.text("title", { label: () => "Title" }),
-          f.select("kind", { label: () => "Kind", optionLabels: { published: () => "Published" } }),
+        (entryBuilders) => [
+          entryBuilders.text("title", { label: () => "Title" }),
+          entryBuilders.select("kind", {
+            label: () => "Kind",
+            optionLabels: { published: () => "Published" },
+          }),
         ],
       ),
     ).toThrow('entry "kind" is missing optionLabels for: toString');

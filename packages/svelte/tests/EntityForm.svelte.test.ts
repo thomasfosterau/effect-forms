@@ -31,9 +31,9 @@ const definition = defineEntityForm(
     update: UpdateThing,
     submit: { create: () => "Create thing", update: () => "Save changes" },
   },
-  (f) => [
-    f.custom("parentId", Picker, () => ({ label: "Parent" })),
-    f.text("title", { label: () => "Title" }),
+  (entryBuilders) => [
+    entryBuilders.custom("parentId", Picker, () => ({ label: "Parent" })),
+    entryBuilders.text("title", { label: () => "Title" }),
   ],
 );
 

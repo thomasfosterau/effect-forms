@@ -19,7 +19,7 @@ import {
 } from "@sveltejs/kit";
 import { form, getRequestEvent, type RemoteForm, type RemoteFormInput } from "$app/server";
 import { FormBuilder, type Issues } from "@thomasfosterau/effect-forms";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -84,7 +84,7 @@ type Outcome<O> = Result.Result<O, ReadonlyArray<Issues.FormIssue>>;
 
 /** Stop with SvelteKit's `invalid`, which reports `issues` on the form. */
 const refuse = (issues: ReadonlyArray<Issues.FormIssue>): never =>
-  invalid(...Arr.map(issues, ({ path, message }) => ({ path: [...path], message })));
+  invalid(...Array.map(issues, ({ path, message }) => ({ path: [...path], message })));
 
 /**
  * `form` over any input. SvelteKit's own type refuses a boolean that isn't
@@ -156,7 +156,7 @@ export function remoteForm<F extends FormFields, O, R, E = never>(
   const handle = async (values: FormBuilder.Values<F>): Promise<O> => {
     const event = getRequestEvent();
     const program = Effect.flatMap(FormBuilder.runAsyncRefinements(builder, values), (issues) =>
-      Arr.isReadonlyArrayNonEmpty(issues)
+      Array.isReadonlyArrayNonEmpty(issues)
         ? Effect.succeed(Result.fail(issues))
         : command(values, event),
     );

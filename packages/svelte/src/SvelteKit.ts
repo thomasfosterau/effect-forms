@@ -8,7 +8,7 @@
  */
 
 import type { Errors, Result, State } from "@thomasfosterau/effect-forms";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 
 type FormActionData<A = unknown, Message = unknown> = Result.FormActionData<A, Message>;
 type FormState<A, Message = unknown> = State.FormState<A, Message>;
@@ -42,7 +42,7 @@ export interface ServerStateTarget<A> {
  * form data, as with `EnhanceCore.isActionResponse`.
  */
 const isFormActionData = <A>(data: unknown): data is FormActionData<A> & { form: FormState<A> } =>
-  P.isObjectOrArray(data) && P.hasProperty(data, "form") && Boolean(data.form);
+  Predicate.isObjectOrArray(data) && Predicate.hasProperty(data, "form") && Boolean(data.form);
 
 /**
  * Apply a derived form action's result to `form`. On a validation `failure`

@@ -20,13 +20,13 @@
  */
 
 import { type ActionFailure, fail, redirect, type RequestEvent } from "@sveltejs/kit";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { type Form, Result, State, type Validate } from "@thomasfosterau/effect-forms";
 import {
@@ -208,7 +208,7 @@ export interface FormActionOptions<A, O, E = never, F = never, R = never> {
  * form-level message surface (the store's `formErrors`).
  */
 const routeFailure = <A>(state: FormState<A>, failure: CommandFailure): FormState<A> =>
-  Arr.reduce(issuesOf(failure), state, (acc, { path, message }) =>
+  Array.reduce(issuesOf(failure), state, (acc, { path, message }) =>
     State.withError(acc, path, message),
   );
 
@@ -226,7 +226,10 @@ const unrecognisedResult = <A, E>(
       const squashed = Cause.squash(commandCause);
       const cause = squashed instanceof CommandRejected ? squashed.cause : squashed;
       return Effect.succeed(
-        Result.errorResult<A, unknown>(P.isError(cause) ? cause.message : DEFAULT_MESSAGE, 500),
+        Result.errorResult<A, unknown>(
+          Predicate.isError(cause) ? cause.message : DEFAULT_MESSAGE,
+          500,
+        ),
       );
     }),
     Match.when("error", () =>
@@ -315,7 +318,7 @@ export async function runFormAction<
   const program = Effect.flatMap(
     form.submit(request),
     (submitted): Effect.Effect<FormActionResult<S["Type"] | Blank>, E | CommandRejected, R> => {
-      if (P.isTagged(submitted, "StepAnswered")) {
+      if (Predicate.isTagged(submitted, "StepAnswered")) {
         const answered = redact(submitted.state);
         return Effect.succeed(
           answered.isValid ? Result.success(answered) : Result.failure(answered, 400),

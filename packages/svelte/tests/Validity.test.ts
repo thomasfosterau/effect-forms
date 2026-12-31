@@ -65,7 +65,7 @@ const rejection = Result.failure<typeof blank, string>(
 );
 
 const errorsOf = (store: OrderStore, key: "quantity" | "email") =>
-  store.field((o) => o.key(key)).visibleErrors;
+  store.field((lens) => lens.key(key)).visibleErrors;
 
 describe("field.attrs", () => {
   it("takes the input's type from the schema", () => {

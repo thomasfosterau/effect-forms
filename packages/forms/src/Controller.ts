@@ -13,14 +13,14 @@
  * @module effect-forms/Controller
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Ref from "effect/Ref";
 import * as SchemaParser from "effect/SchemaParser";
 import type * as Scope from "effect/Scope";
@@ -161,7 +161,7 @@ export type FormRefinements<R> = (
 export function refinementsOf<F extends { readonly [key: string]: ServiceFreeSchema }, RefineR>(
   builder: FormBuilder.FormBuilder<F, RefineR>,
 ): Option.Option<FormRefinements<RefineR>> {
-  if (Arr.isReadonlyArrayEmpty(FormBuilder.asyncRefinements(builder))) return Option.none();
+  if (Array.isReadonlyArrayEmpty(FormBuilder.asyncRefinements(builder))) return Option.none();
   const schema = FormBuilder.buildSchema(builder);
   const decode = SchemaParser.decodeUnknownEffect(schema, { errors: "all" });
   return Option.some((data) =>
@@ -196,7 +196,7 @@ export interface StepValidation<R = never> {
 export function stepsOf<F extends { readonly [key: string]: ServiceFreeSchema }, RefineR>(
   builder: FormBuilder.FormBuilder<F, RefineR>,
 ): Option.Option<StepValidation<RefineR>> {
-  if (Arr.isReadonlyArrayEmpty(builder.stepList)) return Option.none();
+  if (Array.isReadonlyArrayEmpty(builder.stepList)) return Option.none();
   const schema = FormBuilder.buildSchema(builder);
   const validation: StepValidation<RefineR> = {
     steps: builder.stepList,
@@ -204,7 +204,7 @@ export function stepsOf<F extends { readonly [key: string]: ServiceFreeSchema },
       Steps.fieldIssues(builder, step, FormBody.readInputs(data, schema), format),
   };
   return Option.some(
-    Arr.isReadonlyArrayEmpty(FormBuilder.asyncRefinements(builder))
+    Array.isReadonlyArrayEmpty(FormBuilder.asyncRefinements(builder))
       ? validation
       : {
           ...validation,
@@ -394,7 +394,7 @@ export const replaceItem = <A extends Path.FormValue, E>(
   const base = editedArray(focus, (items) =>
     inRange(index, items.length)
       ? Option.some({
-          items: items.map((item, i) => (i === index ? value : item)),
+          items: items.map((item, position) => (position === index ? value : item)),
           indices: Option.some(Path.replaceAt(index)),
         })
       : Option.none(),
@@ -418,7 +418,7 @@ export const removeItem = <A, E>(focus: Focus<A, ReadonlyArray<E>>, index: numbe
   editedArray(focus, (items) =>
     inRange(index, items.length)
       ? Option.some({
-          items: items.filter((_, i) => i !== index),
+          items: items.filter((_, position) => position !== index),
           indices: Option.some(Path.removeAt(index)),
         })
       : Option.none(),
@@ -434,10 +434,12 @@ export const swap = <A, E>(
     if (!inRange(indexA, items.length) || !inRange(indexB, items.length) || indexA === indexB) {
       return Option.none();
     }
-    const a = Arr.getUnsafe(items, indexA);
-    const b = Arr.getUnsafe(items, indexB);
+    const first = Array.getUnsafe(items, indexA);
+    const second = Array.getUnsafe(items, indexB);
     return Option.some({
-      items: items.map((item, i) => (i === indexA ? b : i === indexB ? a : item)),
+      items: items.map((item, index) =>
+        index === indexA ? second : index === indexB ? first : item,
+      ),
       indices: Option.some(Path.swapAt(indexA, indexB)),
     });
   });
@@ -452,9 +454,9 @@ export const move = <A, E>(
     if (!inRange(from, items.length) || !inRange(to, items.length) || from === to) {
       return Option.none();
     }
-    const rest = items.filter((_, i) => i !== from);
+    const rest = items.filter((_, index) => index !== from);
     return Option.some({
-      items: [...rest.slice(0, to), Arr.getUnsafe(items, from), ...rest.slice(to)],
+      items: [...rest.slice(0, to), Array.getUnsafe(items, from), ...rest.slice(to)],
       indices: Option.some(Path.moveAt(from, to)),
     });
   });
@@ -539,7 +541,8 @@ export const isValidatingAt = (
   validating: Readonly<Record<string, number>>,
   path: FormPath,
 ): boolean =>
-  R.has(validating, validatorKey(path, "change")) || R.has(validating, validatorKey(path, "blur"));
+  Record.has(validating, validatorKey(path, "change")) ||
+  Record.has(validating, validatorKey(path, "blur"));
 
 /** Whether the field at `path`, or anything beneath it, differs from the baseline. */
 export const isTaintedAt = <A extends Path.FormValue, Message>(
@@ -651,10 +654,10 @@ const withInputIssue = (
   path: FormPath,
   messages: ReadonlyArray<string>,
 ): ReadonlyArray<string> =>
-  Option.match(R.get(inputIssues, Path.toString(path)), {
+  Option.match(Record.get(inputIssues, Path.toString(path)), {
     onNone: () => messages,
     onSome: ({ message, isUnreadable }) =>
-      isUnreadable || Arr.isReadonlyArrayEmpty(messages) ? [message] : messages,
+      isUnreadable || Array.isReadonlyArrayEmpty(messages) ? [message] : messages,
   });
 
 /** The validators' `errors` for the whole form, with every input's own issue taken into account. */
@@ -662,7 +665,7 @@ const withInputIssues = (
   errors: Errors.FormErrors,
   inputIssues: Readonly<Record<string, InputIssue>>,
 ): Errors.FormErrors =>
-  Arr.reduce(R.keys(inputIssues), errors, (tree, key) => {
+  Array.reduce(Record.keys(inputIssues), errors, (tree, key) => {
     const path = Path.fromString(key);
     const messages = Option.getOrElse(Errors.getError(tree, path), () => []);
     return Errors.replaceAt(tree, path, withInputIssue(inputIssues, path, messages));
@@ -673,11 +676,11 @@ const ownMessages = <A extends Path.FormValue, Message>(
   state: ControllerState<A, Message>,
   path: FormPath,
 ): ReadonlyArray<string> =>
-  R.get(state.fieldFindings, Path.toString(path)).pipe(
+  Record.get(state.fieldFindings, Path.toString(path)).pipe(
     Option.filter(({ value }) => deepEqual(value, Path.getAt(state.data, path))),
     Option.match({
       onNone: () => [],
-      onSome: ({ messages }) => Arr.flatten(R.values(messages)),
+      onSome: ({ messages }) => Array.flatten(Record.values(messages)),
     }),
   );
 
@@ -687,10 +690,10 @@ const clientErrorsOf = <A extends Path.FormValue, Message>(
   errors: Errors.FormErrors,
 ): Errors.FormErrors =>
   withInputIssues(
-    Arr.reduce(R.keys(state.fieldFindings), errors, (tree, key) => {
+    Array.reduce(Record.keys(state.fieldFindings), errors, (tree, key) => {
       const path = Path.fromString(key);
       const messages = Option.getOrElse(Errors.getError(tree, path), () => []);
-      return Errors.replaceAt(tree, path, Arr.dedupe([...messages, ...ownMessages(state, path)]));
+      return Errors.replaceAt(tree, path, Array.dedupe([...messages, ...ownMessages(state, path)]));
     }),
     state.inputIssues,
   );
@@ -704,7 +707,7 @@ const withFinding = <A extends Path.FormValue, Message>(
 ): ControllerState<A, Message> => {
   const key = Path.toString(path);
   const value = Path.getAt(state.data, path);
-  const others = R.get(state.fieldFindings, key).pipe(
+  const others = Record.get(state.fieldFindings, key).pipe(
     Option.filter((found) => deepEqual(found.value, value)),
     Option.match({ onNone: () => ({}), onSome: (found) => found.messages }),
   );
@@ -728,7 +731,7 @@ const withVerdict = <A, Message>(
 ): ControllerState<A, Message> => ({
   ...state,
   verdicts: [
-    ...Arr.filter(
+    ...Array.filter(
       state.verdicts,
       (last) => !covers(verdict, last.path) || (last.isDeep && !verdict.isDeep),
     ),
@@ -743,7 +746,11 @@ const withFieldMessages = <A, Message>(
   messages: ReadonlyArray<string>,
 ): ControllerState<A, Message> =>
   withVerdict(
-    withClientMessages(state, path, withInputIssue(state.inputIssues, path, Arr.dedupe(messages))),
+    withClientMessages(
+      state,
+      path,
+      withInputIssue(state.inputIssues, path, Array.dedupe(messages)),
+    ),
     { path, isDeep: false, isJudged: true },
   );
 
@@ -755,16 +762,17 @@ const withOwnMessages = <A extends Path.FormValue, Message>(
   messages: ReadonlyArray<string>,
 ): ControllerState<A, Message> => {
   // What they said of an earlier value may still be on show, and goes too.
-  const before = Option.match(R.get(state.fieldFindings, Path.toString(path)), {
+  const before = Option.match(Record.get(state.fieldFindings, Path.toString(path)), {
     onNone: () => [],
-    onSome: ({ messages: last }) => Arr.flatten(R.values(last)),
+    onSome: ({ messages: last }) => Array.flatten(Record.values(last)),
   });
   const found = withFinding(state, path, name, messages);
-  const input = R.get(state.inputIssues, Path.toString(path));
-  const rest = Arr.filter(
+  const input = Record.get(state.inputIssues, Path.toString(path));
+  const rest = Array.filter(
     Option.getOrElse(Errors.getError(state.errors.client, path), () => []),
     (message) =>
-      !Arr.contains(before, message) && !Option.exists(input, (issue) => issue.message === message),
+      !Array.contains(before, message) &&
+      !Option.exists(input, (issue) => issue.message === message),
   );
   return withFieldMessages(found, path, [...rest, ...ownMessages(found, path)]);
 };
@@ -776,9 +784,9 @@ export const fieldStatus = (
 ): FieldStatus => {
   if (isValidatingAt(state.validating, path)) return "Validating";
   const messages = Errors.getError(Errors.mergeSourced(state.errors), path);
-  if (Option.exists(messages, Arr.isReadonlyArrayNonEmpty)) return "Invalid";
-  const verdict = Arr.findLast(state.verdicts, (v) => covers(v, path));
-  return Option.exists(verdict, (v) => v.isJudged) ? "Valid" : "NotValidated";
+  if (Option.exists(messages, Array.isReadonlyArrayNonEmpty)) return "Invalid";
+  const verdict = Array.findLast(state.verdicts, (value) => covers(value, path));
+  return Option.exists(verdict, (value) => value.isJudged) ? "Valid" : "NotValidated";
 };
 
 const initialState = <A, Message>(
@@ -859,7 +867,7 @@ const withRefinements = <A extends Path.FormValue, Message>(
   state: ControllerState<A, Message>,
   issues: ReadonlyArray<FormIssue>,
 ): ControllerState<A, Message> => {
-  const cleared = Arr.reduce(state.refinementPaths, state.errors.client, (client, path) =>
+  const cleared = Array.reduce(state.refinementPaths, state.errors.client, (client, path) =>
     Errors.replaceAt(client, path, ownMessages(state, path)),
   );
   return judged({
@@ -871,7 +879,7 @@ const withRefinements = <A extends Path.FormValue, Message>(
         state.inputIssues,
       ),
     },
-    refinementPaths: Arr.map(issues, (issue) => issue.path),
+    refinementPaths: Array.map(issues, (issue) => issue.path),
   });
 };
 
@@ -881,7 +889,9 @@ const withoutRun = <A, Message>(
   key: string,
   run: number,
 ): ControllerState<A, Message> =>
-  state.validating[key] === run ? { ...state, validating: R.remove(state.validating, key) } : state;
+  state.validating[key] === run
+    ? { ...state, validating: Record.remove(state.validating, key) }
+    : state;
 
 const afterReset = <A, Message>(
   state: ControllerState<A, Message>,
@@ -958,27 +968,27 @@ const afterStep = <A extends Path.FormValue, Message>(
 ): StepJudgement<A, Message> => {
   const isHere = (path: FormPath): boolean => Option.contains(Steps.ofPath(steps, path), id);
   const passed =
-    Arr.isReadonlyArrayEmpty(issues) &&
-    !Arr.some(R.keys(state.inputIssues), (key) => isHere(Path.fromString(key))) &&
-    !Arr.some(R.keys(state.fieldFindings), (key) => {
+    Array.isReadonlyArrayEmpty(issues) &&
+    !Array.some(Record.keys(state.inputIssues), (key) => isHere(Path.fromString(key))) &&
+    !Array.some(Record.keys(state.fieldFindings), (key) => {
       const path = Path.fromString(key);
-      return isHere(path) && Arr.isReadonlyArrayNonEmpty(ownMessages(state, path));
+      return isHere(path) && Array.isReadonlyArrayNonEmpty(ownMessages(state, path));
     });
-  const elsewhere = Arr.filter(
+  const elsewhere = Array.filter(
     Errors.flattenErrors(state.errors.client),
-    ({ path }) => Arr.isReadonlyArrayNonEmpty(path) && !isHere(path),
+    ({ path }) => Array.isReadonlyArrayNonEmpty(path) && !isHere(path),
   );
   const client = clientErrorsOf(state, Errors.issuesToErrors([...elsewhere, ...issues]));
   const onward = passed ? Steps.after(steps, id) : Option.none();
   const errors = { ...state.errors, client };
   const verdictPaths: ReadonlyArray<FormPath> = Option.match(
-    Arr.findFirst(steps, (step) => step.id === id && !Steps.isLast(steps, id)),
-    { onNone: () => [[]], onSome: ({ fields }) => Arr.map(fields, (field) => [field]) },
+    Array.findFirst(steps, (step) => step.id === id && !Steps.isLast(steps, id)),
+    { onNone: () => [[]], onSome: ({ fields }) => Array.map(fields, (field) => [field]) },
   );
   return {
     passed,
     state: judged({
-      ...Arr.reduce(verdictPaths, state, (judging, path) =>
+      ...Array.reduce(verdictPaths, state, (judging, path) =>
         withVerdict(judging, { path, isDeep: true, isJudged: true }),
       ),
       errors,
@@ -1062,7 +1072,7 @@ const interrupt = (stop: Effect.Effect<void>): Effect.Effect<void> =>
   Effect.asVoid(Effect.forkDetach(stop, { startImmediately: true }));
 
 const messagesOf = (issues: ReadonlyArray<FormIssue>): ReadonlyArray<string> =>
-  Arr.map(issues, (issue) => issue.message);
+  Array.map(issues, (issue) => issue.message);
 
 /** The {@link FormController.schedule} key of the debounced whole-form validation. */
 const VALIDATION_KEY = "validate";
@@ -1111,8 +1121,8 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
     const stepList = steps?.steps ?? [];
     const state = yield* SubscriptionRef.make(initialState(source, stepList));
     const fieldValidators = yield* Ref.make<Readonly<Record<string, BoundFieldValidators<A, R>>>>(
-      R.fromEntries(
-        Arr.map(options.validators ?? [], (bound) => [Path.toString(bound.path), bound] as const),
+      Record.fromEntries(
+        Array.map(options.validators ?? [], (bound) => [Path.toString(bound.path), bound] as const),
       ),
     );
     const runs = yield* Ref.make(0);
@@ -1122,7 +1132,8 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
     const { schema, refinements } = options;
 
     const current = SubscriptionRef.get(state);
-    const update = (f: (state: S) => S): Effect.Effect<void> => SubscriptionRef.update(state, f);
+    const update = (transform: (state: S) => S): Effect.Effect<void> =>
+      SubscriptionRef.update(state, transform);
 
     /** The issues `issuesOf` finds in each step the user has reached. */
     const reachedIssues = <Services>(
@@ -1135,7 +1146,7 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
           issuesOf,
           { concurrency: "unbounded" },
         ),
-        Arr.flatten,
+        Array.flatten,
       );
 
     /**
@@ -1150,17 +1161,20 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
           yield* reachedIssues(step, (id) => steps.fieldIssues(id, data, format)),
         );
       }
+
       if (schema === undefined) return Errors.noErrors;
       const result = validateValueSync(schema, FormBody.readInputs(data, schema), format);
       return result.isValid ? Errors.noErrors : result.errors;
     });
 
     /** The whole-form async validation of `s`, if there is any. */
-    const refine = (s: S): Option.Option<Effect.Effect<ReadonlyArray<FormIssue>, never, R>> =>
+    const refine = (
+      controllerState: S,
+    ): Option.Option<Effect.Effect<ReadonlyArray<FormIssue>, never, R>> =>
       steps === undefined
-        ? Option.map(Option.fromUndefinedOr(refinements), (run) => run(s.data))
+        ? Option.map(Option.fromUndefinedOr(refinements), (run) => run(controllerState.data))
         : Option.map(Option.fromUndefinedOr(steps.refinementIssues), (run) =>
-            reachedIssues(s.step, (id) => run(id, s.data)),
+            reachedIssues(controllerState.step, (id) => run(id, controllerState.data)),
           );
     const hasSchema = schema !== undefined || steps !== undefined;
 
@@ -1173,24 +1187,28 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
       validator: Effect.Effect<ReadonlyArray<FormIssue>, never, R>,
       apply: (state: S, issues: ReadonlyArray<FormIssue>) => S,
     ) {
-      const run = yield* Ref.updateAndGet(runs, (n) => n + 1);
-      yield* update((s) => ({ ...s, validating: { ...s.validating, [key]: run } }));
+      const run = yield* Ref.updateAndGet(runs, (count) => count + 1);
+      yield* update((controllerState) => ({
+        ...controllerState,
+        validating: { ...controllerState.validating, [key]: run },
+      }));
       yield* FiberMap.run(
         validators,
         key,
         validator.pipe(
           Effect.provide(services),
-          Effect.flatMap((issues) => update((s) => apply(s, issues))),
-          Effect.ensuring(update((s) => withoutRun(s, key, run))),
+          Effect.flatMap((issues) => update((controllerState) => apply(controllerState, issues))),
+          Effect.ensuring(update((controllerState) => withoutRun(controllerState, key, run))),
         ),
         { startImmediately: true },
       );
     });
 
     /** Whether the whole form validates on a change: in `onChange` mode, once tainted or posted. */
-    const validatesOnChange = (s: S): boolean =>
+    const validatesOnChange = (controllerState: S): boolean =>
       mode.validation === "onChange" &&
-      (s.isPosted || isAnyTainted(computeTainted(s.initial, s.data)));
+      (controllerState.isPosted ||
+        isAnyTainted(computeTainted(controllerState.initial, controllerState.data)));
     const debounce = Option.filter(mode.debounce, (ms) => ms > 0);
 
     /**
@@ -1200,10 +1218,11 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
      */
     const runTrigger = Effect.fnUntraced(function* (path: FormPath, trigger: FieldTrigger) {
       const before = yield* current;
-      const run = Option.map(R.get(yield* Ref.get(fieldValidators), Path.toString(path)), (bound) =>
-        bound.resolve(trigger, before.data),
+      const run = Option.map(
+        Record.get(yield* Ref.get(fieldValidators), Path.toString(path)),
+        (bound) => bound.resolve(trigger, before.data),
       );
-      const sync = Option.flatMap(run, (r) => r.sync);
+      const sync = Option.flatMap(run, (fieldRun) => fieldRun.sync);
       const found = Option.map(sync, messagesOf);
       const revalidates =
         before.isPosted && mode.revalidate === (trigger === "change" ? "onChange" : "onBlur");
@@ -1211,29 +1230,36 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
         trigger === "change" && Option.isNone(debounce) && validatesOnChange(before);
       if (Option.isSome(found) && trigger === "blur") {
         // The value is the one already judged, so what else is said of it stands.
-        yield* update((s) => withOwnMessages(s, path, trigger, found.value));
+        yield* update((controllerState) =>
+          withOwnMessages(controllerState, path, trigger, found.value),
+        );
       } else if (Option.isSome(found)) {
-        yield* update((s) => {
-          const next = withFinding(s, path, trigger, found.value);
+        yield* update((controllerState) => {
+          const next = withFinding(controllerState, path, trigger, found.value);
           return withFieldMessages(next, path, ownMessages(next, path));
         });
       }
       const isJudged = hasSchema && (revalidates || isJudgedNow);
       if (isJudged) {
         const messages = Option.getOrElse(Errors.getError(yield* schemaErrors(), path), () => []);
-        yield* update((s) => withFieldMessages(s, path, [...messages, ...ownMessages(s, path)]));
+        yield* update((controllerState) =>
+          withFieldMessages(controllerState, path, [
+            ...messages,
+            ...ownMessages(controllerState, path),
+          ]),
+        );
       }
-      const async = Option.flatMap(run, (r) => r.async);
+      const async = Option.flatMap(run, (fieldRun) => fieldRun.async);
       if (isJudged || Option.isSome(found) || Option.isSome(async)) {
-        yield* update((s) => ({ ...s, hasValidated: true }));
+        yield* update((controllerState) => ({ ...controllerState, hasValidated: true }));
       }
       if (Option.isSome(async)) {
         const value = Path.getAt(before.data, path);
-        yield* runValidator(validatorKey(path, trigger), async.value, (s, issues) =>
+        yield* runValidator(validatorKey(path, trigger), async.value, (controllerState, issues) =>
           // An array edit may have put another row at `path` meanwhile.
-          deepEqual(value, Path.getAt(s.data, path))
-            ? judged(withOwnMessages(s, path, `${trigger}Async`, messagesOf(issues)))
-            : s,
+          deepEqual(value, Path.getAt(controllerState.data, path))
+            ? judged(withOwnMessages(controllerState, path, `${trigger}Async`, messagesOf(issues)))
+            : controllerState,
         );
       }
       yield* update(judged);
@@ -1242,17 +1268,20 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
     /** A field changed: its server error is superseded, and its change validators run. */
     const changed = (path: FormPath): Effect.Effect<void> =>
       Effect.andThen(
-        update((s) => ({ ...s, errors: Errors.clearSourceAt(s.errors, "server", path) })),
+        update((controllerState) => ({
+          ...controllerState,
+          errors: Errors.clearSourceAt(controllerState.errors, "server", path),
+        })),
         runTrigger(path, "change"),
       );
 
     const validateNow = Effect.fnUntraced(function* () {
       if (hasSchema) {
         const errors = yield* schemaErrors();
-        yield* update((s) =>
+        yield* update((controllerState) =>
           judged({
-            ...s,
-            errors: { ...s.errors, client: clientErrorsOf(s, errors) },
+            ...controllerState,
+            errors: { ...controllerState.errors, client: clientErrorsOf(controllerState, errors) },
             verdicts: wholeForm,
             hasValidated: true,
           }),
@@ -1263,8 +1292,11 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
     });
 
     /** Whether the form is at its last step, or has none: only then is there a form to submit. */
-    const isComplete = (s: S): boolean =>
-      Option.match(s.step, { onNone: () => true, onSome: (id) => Steps.isLast(stepList, id) });
+    const isComplete = (controllerState: S): boolean =>
+      Option.match(controllerState.step, {
+        onNone: () => true,
+        onSome: (id) => Steps.isLast(stepList, id),
+      });
 
     /** What step `id` of `steps` finds wrong with `data`: its refinements run once its fields are valid. */
     const stepIssues = Effect.fnUntraced(function* (
@@ -1273,12 +1305,15 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
       data: A,
     ) {
       const own = yield* fieldIssues(id, data, options.validationFormat);
-      if (Arr.isReadonlyArrayNonEmpty(own) || refinementIssues === undefined) return own;
-      const run = yield* Ref.updateAndGet(runs, (n) => n + 1);
-      yield* update((s) => ({ ...s, validating: { ...s.validating, [STEP_KEY]: run } }));
+      if (Array.isReadonlyArrayNonEmpty(own) || refinementIssues === undefined) return own;
+      const run = yield* Ref.updateAndGet(runs, (count) => count + 1);
+      yield* update((controllerState) => ({
+        ...controllerState,
+        validating: { ...controllerState.validating, [STEP_KEY]: run },
+      }));
       return yield* refinementIssues(id, data).pipe(
         Effect.provide(services),
-        Effect.ensuring(update((s) => withoutRun(s, STEP_KEY, run))),
+        Effect.ensuring(update((controllerState) => withoutRun(controllerState, STEP_KEY, run))),
       );
     });
 
@@ -1295,13 +1330,19 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
       if (now.data !== data) return yield* advance();
       const judgement = afterStep(now, issues, stepList, step.value);
       yield* SubscriptionRef.set(state, judgement.state);
+
       return judgement.passed;
     });
 
     /** In an `autoSubmit` mode, submit a valid form holding changes no submission has sent. */
     const autoSubmit = Effect.fnUntraced(function* () {
-      const s = yield* current;
-      if (mode.autoSubmit && isComplete(s) && s.isValid && hasUnsubmittedChanges(s)) {
+      const currentValue = yield* current;
+      if (
+        mode.autoSubmit &&
+        isComplete(currentValue) &&
+        currentValue.isValid &&
+        hasUnsubmittedChanges(currentValue)
+      ) {
         yield* options.onAutoSubmit ?? Effect.void;
       }
     });
@@ -1313,7 +1354,7 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
      */
     const handleChange = Effect.fnUntraced(function* (paths: ReadonlyArray<FormPath>) {
       yield* update((before) =>
-        Arr.reduce(paths, before, (next, path) =>
+        Array.reduce(paths, before, (next, path) =>
           withVerdict(next, { path, isDeep: true, isJudged: false }),
         ),
       );
@@ -1334,22 +1375,25 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
           Effect.gen(function* () {
             const applied = apply((yield* current).data);
             if (Option.isNone(applied)) return;
-            yield* update((s) => withApplied(s, path, applied.value));
+            yield* update((controllerState) => withApplied(controllerState, path, applied.value));
             yield* handleChange(applied.value.changed);
           }),
         Observed: ({ data }) =>
           Effect.gen(function* () {
             const { settled } = yield* current;
-            yield* update((s) => ({ ...s, data, settled: data }));
+            yield* update((controllerState) => ({ ...controllerState, data, settled: data }));
             const changes = taintedLeafPaths(computeTainted(settled, data));
-            if (Arr.isReadonlyArrayNonEmpty(changes)) yield* handleChange(changes);
+            if (Array.isReadonlyArrayNonEmpty(changes)) yield* handleChange(changes);
           }),
-        Adopted: ({ data }) => update((s) => (s.data === data ? s : { ...s, data })),
+        Adopted: ({ data }) =>
+          update((controllerState) =>
+            controllerState.data === data ? controllerState : { ...controllerState, data },
+          ),
         Blurred: ({ path, listener }) =>
           Effect.gen(function* () {
-            yield* update((s) => ({
-              ...s,
-              touched: { ...s.touched, [Path.toString(path)]: true },
+            yield* update((controllerState) => ({
+              ...controllerState,
+              touched: { ...controllerState.touched, [Path.toString(path)]: true },
             }));
             yield* runTrigger(path, "blur");
             yield* listener;
@@ -1359,51 +1403,56 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
             }
           }),
         Touched: ({ path, touched }) =>
-          update((s) => ({ ...s, touched: { ...s.touched, [Path.toString(path)]: touched } })),
+          update((controllerState) => ({
+            ...controllerState,
+            touched: { ...controllerState.touched, [Path.toString(path)]: touched },
+          })),
         Validated: () => validateNow(),
         InputReported: ({ path, issue }) =>
           Effect.gen(function* () {
             const key = Path.toString(path);
             const { inputIssues, isPosted } = yield* current;
-            if (Option.isNone(issue) && !R.has(inputIssues, key)) return;
+            if (Option.isNone(issue) && !Record.has(inputIssues, key)) return;
             const validates = isPosted || mode.validation !== "onSubmit";
             const messages = validates
               ? Option.getOrElse(Errors.getError(yield* schemaErrors(), path), () => [])
               : [];
-            yield* update((s) =>
+            yield* update((controllerState) =>
               judged({
                 ...withFieldMessages(
                   {
-                    ...s,
+                    ...controllerState,
                     inputIssues: Option.match(issue, {
-                      onNone: () => R.remove(s.inputIssues, key),
-                      onSome: (found) => R.set(s.inputIssues, key, found),
+                      onNone: () => Record.remove(controllerState.inputIssues, key),
+                      onSome: (found) => Record.set(controllerState.inputIssues, key, found),
                     }),
                   },
                   path,
-                  [...messages, ...ownMessages(s, path)],
+                  [...messages, ...ownMessages(controllerState, path)],
                 ),
                 hasValidated: true,
               }),
             );
           }),
-        Refused: () => update((s) => ({ ...s, isPosted: true })),
+        Refused: () => update((controllerState) => ({ ...controllerState, isPosted: true })),
         SteppedBack: () =>
-          update((s) => {
-            const before = Option.flatMap(s.step, (id) => Steps.before(stepList, id));
-            return Option.isSome(before) ? { ...s, step: before } : s;
+          update((controllerState) => {
+            const before = Option.flatMap(controllerState.step, (id) => Steps.before(stepList, id));
+            return Option.isSome(before) ? { ...controllerState, step: before } : controllerState;
           }),
         Reset: ({ values }) =>
           interrupt(FiberMap.clear(validators)).pipe(
             Effect.andThen(interrupt(FiberMap.remove(scheduled, VALIDATION_KEY))),
-            Effect.andThen(update((s) => afterReset(s, values, stepList))),
+            Effect.andThen(
+              update((controllerState) => afterReset(controllerState, values, stepList)),
+            ),
           ),
         Reverted: () =>
-          update((s) =>
-            Option.match(s.lastSubmitted, {
-              onNone: () => s,
+          update((controllerState) =>
+            Option.match(controllerState.lastSubmitted, {
+              onNone: () => controllerState,
               onSome: (data) => ({
-                ...s,
+                ...controllerState,
                 data,
                 settled: data,
                 errors: Errors.emptySourced,
@@ -1412,7 +1461,8 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
               }),
             }),
           ),
-        Hydrated: ({ state: from }) => update((s) => afterHydrate(s, from, stepList)),
+        Hydrated: ({ state: from }) =>
+          update((controllerState) => afterHydrate(controllerState, from, stepList)),
         Cancelled: () =>
           Effect.andThen(
             interrupt(FiberMap.clear(validators)),
@@ -1422,7 +1472,10 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
 
     const failed = (message: string, hooks: SubmitHooks<A, Message>): Effect.Effect<void> =>
       Effect.andThen(
-        update((s) => ({ ...s, lastSubmitOutcome: Option.some("failure") })),
+        update((controllerState) => ({
+          ...controllerState,
+          lastSubmitOutcome: Option.some("failure"),
+        })),
         hooks.onError?.(message) ?? Effect.void,
       );
 
@@ -1434,7 +1487,10 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
       const implied = resultToUpdate(result);
       yield* hooks.onUpdate?.(implied, result) ?? Effect.void;
       if (implied.redirect !== undefined) {
-        yield* update((s) => ({ ...s, lastSubmitOutcome: Option.some("success") }));
+        yield* update((controllerState) => ({
+          ...controllerState,
+          lastSubmitOutcome: Option.some("success"),
+        }));
         yield* hooks.onRedirect?.(implied.redirect) ?? Effect.void;
         return;
       }
@@ -1442,9 +1498,9 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
         yield* failed(implied.error, hooks);
         return;
       }
-      yield* update((s) =>
-        afterSubmit(s, implied, {
-          isSuccess: P.isTagged(result, "Success"),
+      yield* update((controllerState) =>
+        afterSubmit(controllerState, implied, {
+          isSuccess: Predicate.isTagged(result, "Success"),
           resetForm: options.resetForm ?? false,
           autoSubmit: mode.autoSubmit,
           steps: stepList,
@@ -1455,15 +1511,15 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
 
     const submit: FormController<A, Message, R>["submit"] = (send, hooks = {}) =>
       Effect.gen(function* () {
-        yield* update((s) => ({
-          ...s,
-          lastSubmitted: Option.some(s.data),
-          submissionAttempts: s.submissionAttempts + 1,
+        yield* update((controllerState) => ({
+          ...controllerState,
+          lastSubmitted: Option.some(controllerState.data),
+          submissionAttempts: controllerState.submissionAttempts + 1,
           submitting: true,
         }));
         yield* Effect.forkScoped(
           Effect.delay(
-            update((s) => ({ ...s, delayed: true })),
+            update((controllerState) => ({ ...controllerState, delayed: true })),
             options.delay ?? "500 millis",
           ),
           { startImmediately: true },
@@ -1472,12 +1528,16 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
       }).pipe(
         Effect.catchTag("SubmissionFailed", ({ message }) => failed(message, hooks)),
         Effect.scoped,
-        Effect.ensuring(update((s) => ({ ...s, submitting: false, delayed: false }))),
+        Effect.ensuring(
+          update((controllerState) => ({ ...controllerState, submitting: false, delayed: false })),
+        ),
         Effect.withSpan("effect-forms/Controller.submit"),
         // An auto-submitting form can't send an edit made while it was sending.
         Effect.andThen(
-          Effect.flatMap(current, (s) =>
-            mode.autoSubmit && hasUnsubmittedChanges(s) ? handleChange([]) : Effect.void,
+          Effect.flatMap(current, (controllerState) =>
+            mode.autoSubmit && hasUnsubmittedChanges(controllerState)
+              ? handleChange([])
+              : Effect.void,
           ),
         ),
       );
@@ -1486,13 +1546,16 @@ export const make = <A extends Path.FormValue, Message = unknown, R = never>(
       state,
       dispatch,
       visibleErrorsAt: (focus) =>
-        Effect.map(current, (s) =>
+        Effect.map(current, (controllerState) =>
           shouldShowError(mode, {
-            isPosted: s.isPosted,
-            isTainted: () => isTaintedAt(s, focus.path),
-            isTouched: () => s.touched[Path.toString(focus.path)] === true,
+            isPosted: controllerState.isPosted,
+            isTainted: () => isTaintedAt(controllerState, focus.path),
+            isTouched: () => controllerState.touched[Path.toString(focus.path)] === true,
           })
-            ? Option.getOrElse(Errors.getError(Errors.mergeSourced(s.errors), focus.path), () => [])
+            ? Option.getOrElse(
+                Errors.getError(Errors.mergeSourced(controllerState.errors), focus.path),
+                () => [],
+              )
             : [],
         ),
       setFieldValidators: (bound) =>

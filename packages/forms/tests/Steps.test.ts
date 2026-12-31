@@ -3,7 +3,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -296,7 +296,7 @@ describe("Controller: steps", () => {
         .addField("name", Schema.String)
         .addField("plan", Schema.String)
         .refineEffect(["email"], () =>
-          Ref.update(asked, (n) => n + 1).pipe(
+          Ref.update(asked, (count) => count + 1).pipe(
             Effect.andThen(Deferred.await(answer)),
             Effect.as(true),
           ),
@@ -317,7 +317,7 @@ describe("Controller: steps", () => {
         { startImmediately: true },
       );
       const waiting = yield* SubscriptionRef.get(controller.state);
-      assert.isNotEmpty(R.keys(waiting.validating));
+      assert.isNotEmpty(Record.keys(waiting.validating));
       yield* Deferred.succeed(answer, undefined);
       assert.deepStrictEqual(yield* Fiber.join(pressed), [true, false]);
       const state = yield* SubscriptionRef.get(controller.state);

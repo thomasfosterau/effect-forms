@@ -7,10 +7,10 @@
  * @module effect-forms/Tainted
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import type { FormPath } from "./Issues.ts";
 import { type FormValue, isBlob } from "./Path.ts";
 
@@ -27,40 +27,44 @@ type Indexable = { readonly [key: string]: FormValue };
 
 /** An object or array holding children (a `Date` or `Blob` is a leaf), indexable by its own string keys. */
 const isObject = <V extends FormValue>(value: V): value is V & Indexable =>
-  P.isObjectOrArray(value) && !P.isDate(value) && !isBlob(value);
+  Predicate.isObjectOrArray(value) && !Predicate.isDate(value) && !isBlob(value);
 
 /** What identifies a `File` (or `Blob`) short of reading it: a structured clone keeps all of these. */
 const blobIdentity = (blob: Blob): ReadonlyArray<string | number> => [
   blob.size,
   blob.type,
-  ...(P.hasProperty(blob, "name") ? [String(blob.name)] : []),
-  ...(P.hasProperty(blob, "lastModified") ? [Number(blob.lastModified)] : []),
+  ...(Predicate.hasProperty(blob, "name") ? [String(blob.name)] : []),
+  ...(Predicate.hasProperty(blob, "lastModified") ? [Number(blob.lastModified)] : []),
 ];
 
-/** The union of both containers' own enumerable keys, `a`'s first. */
-const unionKeys = (a: Indexable, b: Indexable): Array<string> => Arr.union(R.keys(a), R.keys(b));
+/** The union of both containers' own enumerable keys, `left`'s first. */
+const unionKeys = (left: Indexable, right: Indexable): Array<string> =>
+  Array.union(Record.keys(left), Record.keys(right));
 
 /**
  * Structural deep equality for form data trees of the same type. `Date`s
  * compare by time, and `Blob`s / `File`s by size, type, name and modification
  * time (their content is not read).
  */
-export function deepEqual<A extends FormValue>(a: A, b: A): boolean {
-  if (a === b) return true;
-  if (P.isDate(a) && P.isDate(b)) return Object.is(a.getTime(), b.getTime());
-  if (isBlob(a) && isBlob(b)) return deepEqual(blobIdentity(a), blobIdentity(b));
-  if (Array.isArray(a) && Array.isArray(b)) {
-    return a.length === b.length && a.every((item, i) => deepEqual(item, b[i]));
+export function deepEqual<A extends FormValue>(left: A, right: A): boolean {
+  if (left === right) return true;
+  if (Predicate.isDate(left) && Predicate.isDate(right))
+    return Object.is(left.getTime(), right.getTime());
+  if (isBlob(left) && isBlob(right)) return deepEqual(blobIdentity(left), blobIdentity(right));
+  if (globalThis.Array.isArray(left) && globalThis.Array.isArray(right)) {
+    return (
+      left.length === right.length && left.every((item, index) => deepEqual(item, right[index]))
+    );
   }
-  if (isObject(a) && isObject(b)) {
-    return Arr.every(unionKeys(a, b), (key) => deepEqual(a[key], b[key]));
+  if (isObject(left) && isObject(right)) {
+    return Array.every(unionKeys(left, right), (key) => deepEqual(left[key], right[key]));
   }
   return false;
 }
 
 /** Whether two containers are the same kind (both arrays, or both plain objects). */
-const sameKind = <A extends FormValue>(a: A, b: A): boolean =>
-  Array.isArray(a) === Array.isArray(b);
+const sameKind = <A extends FormValue>(left: A, right: A): boolean =>
+  globalThis.Array.isArray(left) === globalThis.Array.isArray(right);
 
 /**
  * Compare `current` against `original`, returning the nested tainted tree.
@@ -73,15 +77,15 @@ export function computeTainted<A extends FormValue>(original: A, current: A): Ta
   if (original === current) return {};
   if (!isObject(original) || !isObject(current) || !sameKind(original, current)) return {};
 
-  return R.fromEntries(
-    Arr.flatMap(
+  return Record.fromEntries(
+    Array.flatMap(
       unionKeys(original, current),
       (key): Array<readonly [string, boolean | TaintedFields]> => {
         const before = original[key];
         const after = current[key];
         if (isObject(before) && isObject(after) && sameKind(before, after)) {
           const nested = computeTainted(before, after);
-          return R.isEmptyReadonlyRecord(nested) ? [] : [[key, nested]];
+          return Record.isEmptyReadonlyRecord(nested) ? [] : [[key, nested]];
         }
         return deepEqual(before, after) ? [] : [[key, true]];
       },
@@ -91,8 +95,8 @@ export function computeTainted<A extends FormValue>(original: A, current: A): Ta
 
 /** Whether anything in the tree is tainted. */
 export function isAnyTainted(tainted: TaintedFields): boolean {
-  return Arr.some(R.values(tainted), (value) =>
-    P.isUndefined(value) ? false : P.isBoolean(value) ? value : isAnyTainted(value),
+  return Array.some(Record.values(tainted), (value) =>
+    Predicate.isUndefined(value) ? false : Predicate.isBoolean(value) ? value : isAnyTainted(value),
   );
 }
 
@@ -100,14 +104,14 @@ export function isAnyTainted(tainted: TaintedFields): boolean {
 export function isTaintedAt(tainted: TaintedFields, path: FormPath): boolean {
   const go = (node: Option.Option<boolean | TaintedFields>, rest: FormPath): boolean =>
     Option.exists(node, (present) =>
-      Arr.match(rest, {
-        onEmpty: () => (P.isBoolean(present) ? present : isAnyTainted(present)),
+      Array.match(rest, {
+        onEmpty: () => (Predicate.isBoolean(present) ? present : isAnyTainted(present)),
         onNonEmpty: (segments) =>
-          P.isBoolean(present)
+          Predicate.isBoolean(present)
             ? present
             : go(
-                Option.fromUndefinedOr(present[String(Arr.headNonEmpty(segments))]),
-                Arr.tailNonEmpty(segments),
+                Option.fromUndefinedOr(present[String(Array.headNonEmpty(segments))]),
+                Array.tailNonEmpty(segments),
               ),
       }),
     );
@@ -123,10 +127,10 @@ export function isTaintedAt(tainted: TaintedFields, path: FormPath): boolean {
  */
 export function taintedLeafPaths(tainted: TaintedFields): FormPath[] {
   const walk = (node: TaintedFields, path: Array<string | number>): FormPath[] =>
-    Arr.flatMap(R.toEntries(node), ([key, value]): FormPath[] => {
-      if (P.isUndefined(value)) return [];
+    Array.flatMap(Record.toEntries(node), ([key, value]): FormPath[] => {
+      if (Predicate.isUndefined(value)) return [];
       const segment: string | number = /^\d+$/.test(key) ? Number(key) : key;
-      if (P.isBoolean(value)) return value ? [[...path, segment]] : [];
+      if (Predicate.isBoolean(value)) return value ? [[...path, segment]] : [];
       return walk(value, [...path, segment]);
     });
 

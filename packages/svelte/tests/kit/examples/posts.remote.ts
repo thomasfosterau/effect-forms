@@ -45,6 +45,7 @@ export const createPost = remoteForm(
         errors: [{ detail: "Not allowed", source: { pointer: `/data/attributes/tags/${banned}` } }],
       });
     }
+
     posts.push({ title, tags, isDraft });
     return isDraft ? { title } : redirect(303, "/posts");
   }),

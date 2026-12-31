@@ -1,8 +1,8 @@
 import * as Option from "effect/Option";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Order from "effect/Order";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as SchemaParser from "effect/SchemaParser";
 import { it } from "@effect/vitest";
@@ -18,14 +18,14 @@ describe("FormBuilder composition", () => {
     const builder = names.merge(extra);
 
     expect(isFormBuilder(builder)).toBe(true);
-    expect(Arr.sort(R.keys(builder.fields), Order.String)).toEqual(["age", "name", "tags"]);
+    expect(Array.sort(Record.keys(builder.fields), Order.String)).toEqual(["age", "name", "tags"]);
   });
 
   it("is immutable — addField returns a new builder", () => {
     const base = empty.addField("a", Schema.String);
     const extended = base.addField("b", Schema.String);
-    expect(R.keys(base.fields)).toEqual(["a"]);
-    expect(R.keys(extended.fields)).toEqual(["a", "b"]);
+    expect(Record.keys(base.fields)).toEqual(["a"]);
+    expect(Record.keys(extended.fields)).toEqual(["a", "b"]);
   });
 });
 
@@ -52,8 +52,8 @@ describe("FormBuilder sync refine (cross-field)", () => {
   const builder = empty
     .addField("password", Schema.String)
     .addField("confirm", Schema.String)
-    .refine((v) =>
-      v.password === v.confirm ? undefined : { path: ["confirm"], issue: "must match" },
+    .refine((value) =>
+      value.password === value.confirm ? undefined : { path: ["confirm"], issue: "must match" },
     )
     // A field added after the refinement: it still runs against the wider values.
     .addField("hint", Schema.optional(Schema.String));
@@ -109,8 +109,10 @@ describe("Form.fromBuilder", () => {
 describe("FormBuilder async refineEffect", () => {
   const builder = empty
     .addField("name", Schema.String)
-    .refineEffect((v) =>
-      Effect.succeed(v.name === "taken" ? { path: ["name"], issue: "already taken" } : undefined),
+    .refineEffect((value) =>
+      Effect.succeed(
+        value.name === "taken" ? { path: ["name"], issue: "already taken" } : undefined,
+      ),
     )
     // A field added after the refinement: it still runs against the wider values.
     .addField("nickname", Schema.optional(Schema.String));

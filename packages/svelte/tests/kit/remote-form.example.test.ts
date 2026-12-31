@@ -6,9 +6,9 @@
  * store and `remoteForm` over SvelteKit's own remote form code, without its
  * router or network (`app-server.stub.ts`).
  */
-import * as Arr from "effect/Array";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Array from "effect/Array";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import { flushSync, mount, unmount } from "svelte";
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import {
@@ -43,7 +43,7 @@ const show = (remote: PostProps["remote"]): Store => {
   });
   flushSync();
   cleanups.push(() => void unmount(component));
-  assert(Arr.isArrayNonEmpty(stores));
+  assert(Array.isArrayNonEmpty(stores));
   return stores[0];
 };
 
@@ -66,7 +66,7 @@ const formElement = (): HTMLFormElement => {
 };
 
 const fill = (values: Readonly<Record<string, string>>) => {
-  R.toEntries(values).forEach(([field, value]) => {
+  Record.toEntries(values).forEach(([field, value]) => {
     const input = inputOf(field);
     input.value = value;
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -102,8 +102,9 @@ const render = (store: RequestStore) => {
 const post = async (values: Readonly<Record<string, string>>) => {
   fill(values);
   // The form has no file input, so its text entries are the whole of its body.
-  const entries = Arr.filter([...new FormData(formElement())], (entry): entry is [string, string] =>
-    P.isString(entry[1]),
+  const entries = Array.filter(
+    [...new FormData(formElement())],
+    (entry): entry is [string, string] => Predicate.isString(entry[1]),
   );
   const action = formElement().getAttribute("action") ?? "";
   expect(action).toBe(`?/remote=${id}`);
@@ -179,7 +180,7 @@ describe("with JavaScript", () => {
     fill(complete);
     press();
     await vi.waitFor(() => expect(messageOf("title")).toBe("Already used"));
-    form.append((o) => o.key("tags"), "banned");
+    form.append((lens) => lens.key("tags"), "banned");
     flushSync();
     fill({ title: "Looms" });
     expect(messageOf("title")).toBe("");
@@ -187,7 +188,7 @@ describe("with JavaScript", () => {
     await vi.waitFor(() => expect(messageOf("tags[1]")).toBe("Not allowed"));
     expect(messageOf("tags[0]")).toBe("");
     expect(form.data.title).toBe("Looms");
-    form.removeItem((o) => o.key("tags"), 0);
+    form.removeItem((lens) => lens.key("tags"), 0);
     flushSync();
     expect(messageOf("tags[0]")).toBe("Not allowed");
   });

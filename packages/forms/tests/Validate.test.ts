@@ -159,6 +159,7 @@ describe("runAsyncFieldValidator", () => {
           Effect.gen(function* () {
             started.push(value);
             yield* Effect.sleep("50 millis");
+
             completed.push(value);
             return undefined;
           });
@@ -184,6 +185,7 @@ describe("runAsyncFieldValidator", () => {
         const validator: AsyncFieldValidator<string> = () =>
           Effect.gen(function* () {
             yield* Effect.sleep("1 second"); // e.g. an in-flight `fetch` wrapped as an Effect
+
             sawCompletion = true;
             return undefined;
           });

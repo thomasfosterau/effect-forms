@@ -6,13 +6,13 @@
  */
 import { error, type RequestEvent } from "@sveltejs/kit";
 import { FormBuilder } from "@thomasfosterau/effect-forms";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import { flushSync } from "svelte";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -28,7 +28,7 @@ const id = "1a2b3c/order";
 const post = (remote: RemoteForm, fields: Readonly<Record<string, string>>) => {
   serve(id, remote);
   const body = new URLSearchParams(
-    Arr.map(R.toEntries(fields), ([name, value]) => [`${name}/${id}`, value]),
+    Array.map(Record.toEntries(fields), ([name, value]) => [`${name}/${id}`, value]),
   );
   return submitTo(
     requestStore(new Request("https://example.test/", { method: "POST", body })),
@@ -129,13 +129,13 @@ describe("a store over a remote form with steps", () => {
     const submit = () => {
       flushSync();
       form.replaceChildren(
-        ...Arr.map(store.stepInputs, (attributes) =>
+        ...Array.map(store.stepInputs, (attributes) =>
           Object.assign(document.createElement("input"), attributes),
         ),
         ...(store.step === "which"
           ? [
               Object.assign(document.createElement("input"), {
-                name: store.nameAt((o) => o.key("item")),
+                name: store.nameAt((lens) => lens.key("item")),
                 value: "Loom",
               }),
             ]
@@ -146,7 +146,7 @@ describe("a store over a remote form with steps", () => {
     submit();
     await vi.waitFor(() => expect(store.step).toBe("which"));
     expect(run).not.toHaveBeenCalled();
-    store.set((o) => o.key("item"), "Loom");
+    store.set((lens) => lens.key("item"), "Loom");
     submit();
     await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
     expect(run.mock.calls[0]?.[0]).toEqual({ item: "Loom", quantity: 2, isGift: true });

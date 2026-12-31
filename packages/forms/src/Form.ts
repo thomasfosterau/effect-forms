@@ -22,11 +22,11 @@
  * @module effect-forms/Form
  */
 
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
-import * as R from "effect/Record";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as SchemaParser from "effect/SchemaParser";
 import { constraintsFromSchema, type InputConstraints } from "./Constraints.ts";
@@ -255,12 +255,12 @@ function bind<S extends Schema.Top, Message, Blank>(
                   ),
                 onFailure: (issue) => {
                   // Only an object submission has properties to merge.
-                  const postedFields = P.isObjectOrArray(object) ? object : {};
+                  const postedFields = Predicate.isObjectOrArray(object) ? object : {};
                   // A failed decode holds the posted values merged over the blank (so
                   // the form re-renders what the user typed), typed as the blank. Only
                   // an object blank has properties to merge; any other blank is held
                   // as it is.
-                  const posted: Blank = P.isObjectKeyword(defaults)
+                  const posted: Blank = Predicate.isObjectKeyword(defaults)
                     ? { ...defaults, ...postedFields }
                     : defaults;
                   return Effect.succeed(
@@ -386,7 +386,7 @@ export function fromBuilder<
 
   const decode = SchemaParser.decodeUnknownEffect(schema, { errors: "all" });
   const steps = builder.stepList;
-  const lastStep = Option.map(Arr.last(steps), (step) => step.id);
+  const lastStep = Option.map(Array.last(steps), (step) => step.id);
 
   type Held = BuilderEncoded<F> | Blanks<F>;
   type Built = BuilderForm<F, RefineR, Message, Held, StepId>;
@@ -422,7 +422,7 @@ export function fromBuilder<
       Effect.matchEffect({
         onSuccess: (data) =>
           Effect.map(runAsyncRefinements(builder, data), (issues) =>
-            Arr.isReadonlyArrayNonEmpty(issues)
+            Array.isReadonlyArrayNonEmpty(issues)
               ? failed(object, issues)
               : atStep(valid<Values<F>, Message>(data, snapshot), lastStep),
           ),
@@ -433,10 +433,11 @@ export function fromBuilder<
 
   const validateOne = Effect.fnUntraced(function* (step: string, object: Posted) {
     const own = yield* Steps.fieldIssues(builder, step, object, options.leafFormatter);
-    const issues = Arr.isReadonlyArrayNonEmpty(own)
+    const issues = Array.isReadonlyArrayNonEmpty(own)
       ? own
       : yield* Steps.refinementIssues(builder, step, object);
-    if (Arr.isReadonlyArrayNonEmpty(issues)) {
+
+    if (Array.isReadonlyArrayNonEmpty(issues)) {
       return atStep<FormState<Held, Message>>(failed(object, issues), Option.some(step));
     }
     const next = Steps.after(steps, step);
@@ -451,8 +452,8 @@ export function fromBuilder<
   });
 
   const postedStep = (object: Posted): Option.Option<string> =>
-    P.hasProperty(object, Steps.fieldName)
-      ? Option.liftPredicate(object[Steps.fieldName], P.isString)
+    Predicate.hasProperty(object, Steps.fieldName)
+      ? Option.liftPredicate(object[Steps.fieldName], Predicate.isString)
       : Option.none();
 
   /** The posted object, and the step it says it comes from, if that is one of the form's. */
@@ -464,7 +465,7 @@ export function fromBuilder<
     Effect.map(
       toStructured(schema, input),
       Option.map((object) =>
-        Arr.isReadonlyArrayEmpty(steps)
+        Array.isReadonlyArrayEmpty(steps)
           ? { object, step: Option.none() }
           : { object: withoutStep(object), step: Steps.known(steps, postedStep(object)) },
       ),
@@ -525,5 +526,5 @@ const atStep = <S extends FormState<unknown>>(state: S, step: Option.Option<stri
 /** A posted object without its hidden step field, which is no data of the form's. */
 function withoutStep<A>(object: A): A;
 function withoutStep(object: FormBodyRecord): FormBodyRecord {
-  return R.filter(object, (_, key) => key !== Steps.fieldName);
+  return Record.filter(object, (_, key) => key !== Steps.fieldName);
 }
