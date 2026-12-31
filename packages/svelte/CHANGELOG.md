@@ -1,5 +1,13 @@
 # @thomasfosterau/effect-forms-svelte
 
+## 0.11.1
+
+### Patch Changes
+
+- 6cad7cf: Spell out the one-letter parameter names in the declarations and doc comments, so an editor shows what each argument is. Behaviour is unchanged.
+- Updated dependencies [6cad7cf]
+  - @thomasfosterau/effect-forms@0.11.1
+
 ## 0.11.0
 
 ### Minor Changes
