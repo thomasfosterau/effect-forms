@@ -19,6 +19,7 @@
 | `vp run check`         | Type gate: the Effect-patched `tsc` over every package, plus svelte-check                   |
 | `vp run -r test:unit`  | Every package's tests; `vp test run <file>` from inside a package for one                   |
 | `vp run -r build`      | `vp pack` → each package's `dist/`                                                          |
+| `vp run bundle:budgets` | Checks what each entry costs an app, and that it tree-shakes, against `bundle-budgets.json`; `-- --write` resets the budgets |
 | `vp run docgen`        | Compiles and runs every `@example` in `packages/forms` against `dist/`                      |
 | `vp run ci`            | Everything CI runs, in order (`pnpm audit` needs the network)                               |
 | `vp run fallow:audit`  | [Fallow](https://docs.fallow.tools) on your change (dead code, boundaries, complexity)      |
@@ -33,12 +34,13 @@ Fallow is a guide, not dogma: use it to polish your work. Before deleting "unuse
 - Exports follow Effect's layout: `index.ts` re-exports each PascalCase module as a namespace (`export * as Form from "./Form.ts"`), and each module is also importable from its own subpath (`./Form`), listed in `exports` and the `pack` entries.
 - Absence is `Option`, except on the wire (`FormState`, error trees, posted values). `exactOptionalPropertyTypes` is on: options-bag members are `readonly x?: T`, optional parameters `x?: T`.
 - Fix lint findings in code; a rule is relaxed only in `vite.config.ts`, with its reason. A type assertion carries a `// SAFETY:` comment.
+- **Tree shaking.** An app that uses one export must not ship the rest: `vp pack` writes one file per module (`unbundle`), so `export * as X` stays a namespace a bundler can take apart, and `scripts/pure-calls.ts` marks every call a module makes while loading as pure. So a call made for its effect is a statement of its own, never the value of a `const`.
 - **Comments.** A short file header only where it adds context. Doc comments on exports where they add to IntelliSense; `@since` and `@example` where docgen needs them. Inline comments only for the non-obvious. No references to issues, PRs or history.
 - **Tests** follow the shared [testing policy](https://github.com/thomasfosterau/create/blob/trunk/docs/testing.md): they check logic and edge cases, not what the type system or a lint already checks. Import from `vite-plus/test`; an Effect test uses `@effect/vitest`'s `it.effect` and never calls `Effect.run*`. Tests of rune modules are `*.svelte.test.ts`.
 
 ## Before pushing
 
-Run `vp run ci`, or each of `vp check`, `vp run check`, `vp run -r test:unit`, `vp run -r build`, `vp run docgen`. Say in the PR body which gates couldn't run.
+Run `vp run ci`, or each of `vp check`, `vp run check`, `vp run -r test:unit`, `vp run -r build`, `vp run bundle:budgets`, `vp run docgen`. Say in the PR body which gates couldn't run.
 
 CI ([ci.yml](../.github/workflows/ci.yml)) runs `vp run ci` on Node `lts` and `vp run ci:node` (the suites and builds) on `latest`, with no secrets; the dev container builds only when its inputs change. Workflows pin each action to a full commit SHA with its version in a comment (`uses: actions/checkout@<sha> # v7.0.1`); Dependabot updates both. `uvx zizmor --offline .github` audits the workflows.
 

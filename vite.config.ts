@@ -64,7 +64,11 @@ export default defineConfig({
     },
     overrides: [
       {
-        files: ["scripts/verify-release-artifact.ts"],
+        files: [
+          "scripts/bundle-budgets.ts",
+          "scripts/pure-calls.ts",
+          "scripts/verify-release-artifact.ts",
+        ],
         rules: {
           "effect/avoid-direct-json": "off",
           "effect/avoid-native-fetch": "off",
@@ -185,13 +189,24 @@ export default defineConfig({
       },
       ci: {
         command:
-          "vp check && vp run check && vp run test:coverage && vp run -r build && vp run docgen && pnpm audit --audit-level high",
+          "vp check && vp run check && vp run test:coverage && vp run -r build && vp run bundle:budgets && vp run docgen && pnpm audit --audit-level high",
         cache: false,
       },
       // The `latest` CI leg: only what runs on Node, so the Node-independent
       // gates run once (create's docs/testing.md).
       "ci:node": {
         command: "vp run test:coverage && vp run -r build",
+        cache: false,
+      },
+      // What each public entry costs an app, against bundle-budgets.json:
+      // fails when one outgrows its budget or stops tree-shaking. `-- --write`
+      // resets the budgets to today's sizes plus 10%.
+      "bundle:budgets": {
+        command: "node scripts/bundle-budgets.ts",
+        dependsOn: [
+          "@thomasfosterau/effect-forms#build",
+          "@thomasfosterau/effect-forms-svelte#build",
+        ],
         cache: false,
       },
       // One Istanbul map over every package, which `fallow audit` reads.

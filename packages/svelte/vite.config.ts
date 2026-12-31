@@ -1,5 +1,6 @@
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig } from "vite-plus";
+import { pureCalls } from "../../scripts/pure-calls.ts";
 
 // Auto tracking minus pnpm's `.modules.yaml` churn, with the lockfile back so
 // a dependency upgrade invalidates the cache.
@@ -67,6 +68,7 @@ export default defineConfig(({ mode }) => ({
     format: ["esm"],
     platform: "neutral",
     unbundle: true,
+    plugins: [pureCalls()],
     dts: true,
     sourcemap: true,
   },

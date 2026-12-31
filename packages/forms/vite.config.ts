@@ -1,4 +1,5 @@
 import { defineConfig } from "vite-plus";
+import { pureCalls } from "../../scripts/pure-calls.ts";
 
 // Auto tracking minus pnpm's `.modules.yaml` churn (and docgen's output),
 // with the lockfile back so a dependency upgrade invalidates the cache.
@@ -45,6 +46,7 @@ export default defineConfig({
     },
     entry: ["src/*.ts"],
     unbundle: true,
+    plugins: [pureCalls()],
     format: ["esm"],
     platform: "neutral",
     dts: true,
