@@ -261,6 +261,15 @@ function isStructured(ast: SchemaAST.AST): boolean {
   return SchemaAST.isObjects(unwrapWrapperUnion(ast));
 }
 
+/**
+ * Whether a field's wire value is always a string, however narrow its checks
+ * are: a pattern or a template literal that refuses the `text` probe.
+ */
+function isStringEncoded(ast: SchemaAST.AST): boolean {
+  const encoded = unwrapWrapperUnion(SchemaAST.toEncoded(ast));
+  return SchemaAST.isString(encoded) || SchemaAST.isTemplateLiteral(encoded);
+}
+
 /** The `representation` id `Schema.Option`'s declaration carries (4.0.0 onward). */
 const OPTION_REPRESENTATION_ID = "effect/schema/Option";
 
@@ -324,7 +333,8 @@ const probeKind = (schema: ServiceFreeSchema): Option.Option<FieldKind> => {
  * `structured` is checked last, after every probe has failed: an object
  * schema never decodes any of `probeKind`'s scalar probes, so there is no
  * real ordering hazard, but putting the broadest, AST-only check last keeps
- * every more specific kind first in line. A field that matches nothing
+ * every more specific kind first in line. A string that refused every probe
+ * (its pattern is too narrow for them) is `text`. A field that matches nothing
  * (`Schema.declare`d — `UploadedDocument`, `Image`) throws at module load so
  * the gap surfaces when the plan is declared, not on a live submission.
  */
@@ -340,6 +350,7 @@ const classify = (key: string, schema: ServiceFreeSchema): Classification => {
   const probed = probeKind(schema);
   if (Option.isSome(probed)) return { kind: probed.value };
   if (isStructured(schema.ast)) return { kind: "structured" };
+  if (isStringEncoded(schema.ast)) return { kind: "text" };
   throw new UnclassifiableFieldError({
     message: `Command.plan: field "${key}" matches no known kind (text/id/number/date/jsonArray/boolean/enum/structured) — a Schema.declare'd type needs an explicit form-level treatment before it can derive`,
   });

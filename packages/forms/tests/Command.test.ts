@@ -155,6 +155,13 @@ describe("Command.plan", () => {
     expect(byKey.document.kind).toBe("structured");
   });
 
+  it("classifies a string whose pattern refuses every probe as text", () => {
+    const Digits = Schema.String.check(Schema.isPattern(/^\d*$/));
+    const Handle = Schema.TemplateLiteral(["@", Schema.String]);
+    const create = Schema.Struct({ digits: Digits, handle: Schema.optional(Handle) });
+    expect(plan(create, create).fields.map((field) => field.kind)).toEqual(["text", "text"]);
+  });
+
   it("still throws at plan time on a Schema.declare'd field (uploads, images)", () => {
     const Upload = Schema.declare(
       (input): input is { readonly bytes: Uint8Array } =>
