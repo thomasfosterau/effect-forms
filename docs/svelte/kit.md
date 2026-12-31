@@ -217,3 +217,21 @@ The page renders server state without a client store:
 ```
 
 With a client store, spread `Enhance.enhanceForm(form)` onto the `<form>` instead.
+
+## Keeping a submission on the device
+
+`enhanceForm` takes a `keep` option for an app that works offline. `store` gets the submission's `FormData`, and resolves to `None` once it is stored, or to a form state whose errors show as a server's would:
+
+```svelte
+<form {...enhanceForm(form, { keep: { store: (data) => outbox.add("task", data) } })}>
+  …
+  <div role="status">
+    {#if Option.contains(form.sent, "kept")}Saved on this device.{/if}
+  </div>
+</form>
+```
+
+- **When.** Without trying the network, when `when()` says so: the default is `!navigator.onLine`, and a page rendered from the device passes `() => true`. A request that gets no answer is stored too.
+- **Errors.** An answer that is an error still shows as one, whether it came from the action, a proxy or the CSRF check. SvelteKit gives a non-JSON `500` the same result as no answer, so that one is stored.
+- **Ids.** A request that got no answer may still have reached the server. Store the id the form posted, so sending it again can't add a second row.
+- **After.** `form.sent` is `kept` or `accepted` until the next submission starts. Both apply the store's `resetForm` and call its `onSent`.

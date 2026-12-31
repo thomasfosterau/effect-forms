@@ -14,6 +14,9 @@
  * field must be declared exactly once, so adding a field to a command struct
  * breaks the entity's definition module until the form declares it.
  *
+ * `defineForm(inputs, (f) => [...])` is the same builder over the all-string
+ * structs the form posts, for a form whose boxes aren't its command's fields.
+ *
  * Labels and other message-bearing props are **thunks** (`() => string`,
  * e.g. an i18n message function) resolved at render time, never at
  * module scope — module-scope resolution would freeze the import-time locale.
@@ -53,6 +56,12 @@ export interface TextEntryOptions {
   /** Force required-ness (defaults to the schema-derived constraint). */
   readonly required?: boolean;
   readonly placeholder?: MessageThunk;
+  /**
+   * Native limits the struct's checks don't say, over the ones they do. A
+   * {@link defineForm} field is a string, so its number boxes need their
+   * `min` and `max` here; their `step` is `any` unless this sets it.
+   */
+  readonly limits?: Command.InputLimits;
 }
 
 /** A scalar field rendered by the shared text/textarea primitives. */
@@ -63,26 +72,51 @@ export interface ScalarEntry {
   readonly options: TextEntryOptions;
 }
 
-/** Presentation options for a `<select>` entry over a literal-union (`enum` kind) field. */
-export interface SelectEntryOptions {
+/** One option of a select whose options are supplied at render time. */
+export interface SelectOption {
+  readonly value: string;
+  readonly label: string;
+}
+
+/** What every `<select>` entry can say, wherever its options come from. */
+interface SelectPresentation {
   readonly label: MessageThunk;
   /** A line of guidance shown with the field. */
   readonly hint?: MessageThunk;
   readonly required?: boolean;
+}
+
+/** Options for a `<select>` whose values are its literal-union (`enum` kind) field's own. */
+export interface EnumSelectOptions extends SelectPresentation {
   /**
    * Per-option render-time label thunks, keyed by the field's derived option
    * *value* (`Command.FieldPlan.options`, read via `fieldFor` — not declared
-   * here). `defineEntityForm` throws at definition time if a derived value has
-   * no matching thunk.
+   * here). The definition throws if a derived value has no matching thunk.
    */
   readonly optionLabels: Readonly<Record<string, MessageThunk>>;
+  readonly options?: never;
 }
 
+/** Options for a `<select>` whose values aren't in the schema, over a field of any kind. */
+export interface SuppliedSelectOptions extends SelectPresentation {
+  /**
+   * The options, read when the form renders. Where they come from a page's
+   * load, return `[]` here and pass them through the renderer's
+   * `fieldProps[key].options`. Include the stored value, or the select can't
+   * show it.
+   */
+  readonly options: () => ReadonlyArray<SelectOption>;
+  readonly optionLabels?: never;
+}
+
+/** Options for a `<select>` entry: labels for its field's own values, or the options themselves. */
+export type SelectEntryOptions = EnumSelectOptions | SuppliedSelectOptions;
+
 /**
- * A `<select>` field over a literal-union (`enum` kind) command field. Option
- * *values* derive from the field's plan; this entry supplies only the
- * per-option labels — `defineEntityForm` validates the field is `enum`-kind
- * and that every derived value has a label.
+ * A `<select>` field. With `optionLabels`, its option *values* derive from the
+ * field's plan, and the definition checks that the field is `enum`-kind and
+ * that every derived value has a label. With `options`, the entry supplies
+ * both when it renders.
  */
 export interface SelectEntry {
   readonly _tag: "select";
@@ -161,18 +195,17 @@ export type EntityFormInput = FormSchema & {
   readonly Encoded: Command.FormInputRecord;
 };
 
-/** The value `defineEntityForm` returns — everything one renderer needs. */
-export interface EntityFormDefinition {
-  readonly plan: Command.CommandPlan;
+/**
+ * Everything one renderer needs, whichever constructor made it: what
+ * {@link defineForm} returns, and what {@link defineEntityForm} extends with
+ * its command adapters.
+ */
+export interface FormDefinition {
   readonly entries: readonly EntityFormEntry[];
   readonly createInput: EntityFormInput;
   readonly updateInput: EntityFormInput;
   readonly createDefaults: Readonly<Record<string, string>>;
   readonly updateDefaults: Readonly<Record<string, string>>;
-  /** `Command.createAdapter` over the plan: the create payload, or why a posted field can't be read. */
-  readonly adaptCreate: ReturnType<typeof Command.createAdapter>;
-  /** `Command.updateAdapter` over the plan: the update payload, or why a posted field can't be read. */
-  readonly adaptUpdate: ReturnType<typeof Command.updateAdapter>;
   readonly submit: SubmitMessages;
   /** The create struct carries a client-generated id (idempotent retries). */
   readonly clientId: boolean;
@@ -180,12 +213,21 @@ export interface EntityFormDefinition {
   readonly entriesFor: (mode: "create" | "update") => readonly EntityFormEntry[];
   /**
    * The native length and range attributes of one mode's `text` and `number`
-   * fields, by key, from the command struct's own checks (see
+   * fields, by key, from the struct's own checks (see
    * {@link Command.inputLimits}).
    */
   readonly limitsFor: (mode: "create" | "update") => Readonly<Record<string, Command.InputLimits>>;
   /** The plan field behind an entry key. */
   readonly fieldFor: (key: string) => Command.FieldPlan;
+}
+
+/** The value `defineEntityForm` returns: the form, and its values' way back to the commands. */
+export interface EntityFormDefinition extends FormDefinition {
+  readonly plan: Command.CommandPlan;
+  /** `Command.createAdapter` over the plan: the create payload, or why a posted field can't be read. */
+  readonly adaptCreate: ReturnType<typeof Command.createAdapter>;
+  /** `Command.updateAdapter` over the plan: the update payload, or why a posted field can't be read. */
+  readonly adaptUpdate: ReturnType<typeof Command.updateAdapter>;
 }
 
 /** The writable command keys a definition may declare (the `id` key is renderer-owned). */
@@ -201,9 +243,9 @@ export interface EntryBuilders<K extends string> {
   /** A scalar field rendered by the shared `TextAreaInputField`. */
   textarea(key: K, options: TextEntryOptions): EntityFormEntry;
   /**
-   * A `<select>` field over a literal-union (`enum` kind) command field.
-   * Option values are derived from the field's plan; `options.optionLabels`
-   * supplies each derived value's render-time label thunk.
+   * A `<select>` field. Give `optionLabels` for a literal-union (`enum` kind)
+   * field, whose values are derived from its plan, or `options` for values
+   * known only when the form renders.
    */
   select(key: K, options: SelectEntryOptions): EntityFormEntry;
   /**
@@ -270,6 +312,26 @@ export interface DefineEntityFormOptions<C extends CommandStructLike, U extends 
   readonly omit?: readonly CommandKeys<C, U>[];
 }
 
+/**
+ * One mode's form-input struct for {@link defineForm}: a `Schema.Struct` whose
+ * every field is a string, checks of the struct as a whole included.
+ */
+export type FormInputStruct = EntityFormInput & {
+  readonly fields: Readonly<Record<string, Command.FormInputField>>;
+};
+
+/** Everything `defineForm` needs beyond the entries. */
+export interface DefineFormOptions<C extends FormInputStruct, U extends FormInputStruct> {
+  /**
+   * What a create form posts. An `id` here is a client-generated one, minted
+   * for each form, so a retried submission stays idempotent.
+   */
+  readonly create: C;
+  /** What an update form posts, its `id` included if it has one. */
+  readonly update: U;
+  readonly submit: SubmitMessages;
+}
+
 const builders: EntryBuilders<string> = {
   text: (key, options) => ({ _tag: "scalar", key, multiline: false, options }),
   textarea: (key, options) => ({ _tag: "scalar", key, multiline: true, options }),
@@ -295,7 +357,7 @@ const builders: EntryBuilders<string> = {
 
 /**
  * A definition-time error: the entries don't match the command structs. Thrown
- * synchronously from `defineEntityForm` (and `fieldFor`), never as an Effect
+ * synchronously from the constructors (and `fieldFor`), never as an Effect
  * failure — a definition module that doesn't match its commands must fail at
  * import.
  */
@@ -305,25 +367,117 @@ class EntityFormDefinitionError extends Schema.TaggedError<
 >()("EntityFormDefinitionError", { message: Schema.String }) {}
 
 /**
- * Validate an `f.select` entry against its plan field at definition time: the
- * field must be `enum`-kind (the only kind `Command.plan` derives option
- * values for), and every derived value must have a matching `optionLabels`
- * thunk.
+ * Validate an `f.select` entry against its plan field at definition time. One
+ * that supplies its own options fits any field. Otherwise the field must be
+ * `enum`-kind (the only kind `Command.plan` derives option values for), and
+ * every derived value must have a matching `optionLabels` thunk.
  */
-const validateSelectEntry = (entry: SelectEntry, field: Command.FieldPlan): void => {
+const validateSelectEntry = (
+  constructor: string,
+  { key, options }: SelectEntry,
+  field: Command.FieldPlan,
+): void => {
+  const { optionLabels } = options;
+  if (optionLabels === undefined) return;
   if (field.kind !== "enum") {
     throw new EntityFormDefinitionError({
-      message: `defineEntityForm: entry "${entry.key}" is f.select but its command field is "${field.kind}"-kind, not enum`,
+      message: `${constructor}: entry "${key}" is f.select but its field is "${field.kind}"-kind, not enum — give it options instead of optionLabels`,
     });
   }
-  const missingLabels = (field.options ?? []).filter(
-    (value) => !Object.prototype.hasOwnProperty.call(entry.options.optionLabels, value),
-  );
+  const missingLabels = (field.options ?? []).filter((value) => !Record.has(optionLabels, value));
   if (Array.isReadonlyArrayNonEmpty(missingLabels)) {
     throw new EntityFormDefinitionError({
-      message: `defineEntityForm: entry "${entry.key}" is missing optionLabels for: ${missingLabels.join(", ")}`,
+      message: `${constructor}: entry "${key}" is missing optionLabels for: ${missingLabels.join(", ")}`,
     });
   }
+};
+
+/** The structs a definition covers, with their plan. */
+interface PlannedStructs {
+  readonly create: CommandStructLike;
+  readonly update: CommandStructLike;
+  readonly plan: Command.CommandPlan;
+}
+
+/** The members of a definition that follow from its structs and entries alone. */
+type PlannedForm = Pick<
+  FormDefinition,
+  "entries" | "entriesFor" | "fieldFor" | "limitsFor" | "clientId"
+>;
+
+/**
+ * One mode's native limits: the struct's own, under each entry's `limits`. A
+ * number box over a string field takes any step, since the browser would
+ * otherwise refuse a decimal.
+ */
+const limitsOf = (
+  struct: CommandStructLike,
+  entries: readonly EntityFormEntry[],
+): Readonly<Record<string, Command.InputLimits>> => {
+  const derived = Command.inputLimits(struct);
+  const declared = Array.flatMap(entries, (entry): Array<[string, Command.InputLimits]> => {
+    if (!Predicate.isTagged(entry, "scalar") || !Record.has(struct.fields, entry.key)) return [];
+    const { limits, type } = entry.options;
+    if (limits === undefined && type !== "number") return [];
+    const step: Command.InputLimits = type === "number" ? { step: "any" } : {};
+    return [[entry.key, { ...step, ...derived[entry.key], ...limits }]];
+  });
+  return { ...derived, ...Record.fromEntries(declared) };
+};
+
+/**
+ * Check that the entries cover the plan's fields exactly, and look both up by
+ * key. `constructor` names the caller in the errors.
+ */
+const planForm = (
+  constructor: string,
+  { create, update, plan }: PlannedStructs,
+  entries: readonly EntityFormEntry[],
+): PlannedForm => {
+  const limits = { create: limitsOf(create, entries), update: limitsOf(update, entries) };
+  const byKey = HashMap.fromIterable(
+    Array.map(plan.fields, (field) => [field.key, field] as const),
+  );
+  const declared = Array.reduce(entries, HashSet.empty<string>(), (seen, entry) => {
+    const field = HashMap.get(byKey, entry.key);
+    if (Option.isNone(field)) {
+      throw new EntityFormDefinitionError({
+        message: `${constructor}: entry "${entry.key}" is not a field of either struct`,
+      });
+    }
+    if (HashSet.has(seen, entry.key)) {
+      throw new EntityFormDefinitionError({
+        message: `${constructor}: entry "${entry.key}" is declared twice`,
+      });
+    }
+    if (Predicate.isTagged(entry, "select")) validateSelectEntry(constructor, entry, field.value);
+    return HashSet.add(seen, entry.key);
+  });
+  const missing = Array.map(
+    Array.filter(plan.fields, (field) => !HashSet.has(declared, field.key)),
+    (field) => field.key,
+  );
+  if (Array.isReadonlyArrayNonEmpty(missing)) {
+    throw new EntityFormDefinitionError({
+      message: `${constructor}: fields not declared by any entry: ${missing.join(", ")} — declare or explicitly widget them`,
+    });
+  }
+  return {
+    entries,
+    clientId: plan.clientId,
+    limitsFor: (mode) => limits[mode],
+    entriesFor: (mode) =>
+      Array.filter(entries, (entry) =>
+        Option.exists(HashMap.get(byKey, entry.key), (field) =>
+          mode === "create" ? field.inCreate : field.inUpdate,
+        ),
+      ),
+    fieldFor: (key) =>
+      Option.getOrThrowWith(
+        HashMap.get(byKey, key),
+        () => new EntityFormDefinitionError({ message: `${constructor}: unknown field "${key}"` }),
+      ),
+  };
 };
 
 /**
@@ -344,47 +498,10 @@ export const defineEntityForm = <C extends CommandStructLike, U extends CommandS
   const create = withoutOmitted(options.create);
   const update = withoutOmitted(options.update);
   const plan = Command.plan(create, update);
-  const limits = { create: Command.inputLimits(create), update: Command.inputLimits(update) };
-  const entries = build(builders);
-
-  const byKey = HashMap.fromIterable(
-    Array.map(plan.fields, (field) => [field.key, field] as const),
-  );
-  const declared = Array.reduce(entries, HashSet.empty<string>(), (seen, entry) => {
-    const field = HashMap.get(byKey, entry.key);
-    if (Option.isNone(field)) {
-      throw new EntityFormDefinitionError({
-        message: `defineEntityForm: entry "${entry.key}" is not a field of either command struct`,
-      });
-    }
-    if (HashSet.has(seen, entry.key)) {
-      throw new EntityFormDefinitionError({
-        message: `defineEntityForm: entry "${entry.key}" is declared twice`,
-      });
-    }
-    if (Predicate.isTagged(entry, "select")) validateSelectEntry(entry, field.value);
-    return HashSet.add(seen, entry.key);
-  });
-  const missing = Array.map(
-    Array.filter(plan.fields, (field) => !HashSet.has(declared, field.key)),
-    (field) => field.key,
-  );
-  if (Array.isReadonlyArrayNonEmpty(missing)) {
-    throw new EntityFormDefinitionError({
-      message: `defineEntityForm: command fields not declared by any entry: ${missing.join(", ")} — declare or explicitly widget them`,
-    });
-  }
-
-  const entriesFor = (mode: "create" | "update") =>
-    Array.filter(entries, (entry) =>
-      Option.exists(HashMap.get(byKey, entry.key), (field) =>
-        mode === "create" ? field.inCreate : field.inUpdate,
-      ),
-    );
 
   return {
+    ...planForm("defineEntityForm", { create, update, plan }, build(builders)),
     plan,
-    entries,
     createInput: Schema.Struct(
       Command.formInputFields(plan, "create", options.inputOverrides?.create),
     ),
@@ -396,16 +513,58 @@ export const defineEntityForm = <C extends CommandStructLike, U extends CommandS
     adaptCreate: Command.createAdapter(plan, options.adaptOverrides?.create),
     adaptUpdate: Command.updateAdapter(plan, options.adaptOverrides?.update),
     submit: options.submit,
-    clientId: plan.clientId,
-    entriesFor,
-    limitsFor: (mode) => limits[mode],
-    fieldFor: (key: string) =>
-      Option.getOrThrowWith(
-        HashMap.get(byKey, key),
-        () =>
-          new EntityFormDefinitionError({
-            message: `EntityFormDefinition: unknown field "${key}"`,
-          }),
-      ),
+  };
+};
+
+/**
+ * Build a form definition from the all-string structs the form posts, rather
+ * than from its commands: when several boxes make one command field, when a
+ * value is the form's own, when the fields are known only once a page has
+ * loaded, or when the commands can't reach the browser. The entries are
+ * checked against the structs as {@link defineEntityForm} checks its
+ * commands' fields, and one renderer takes either definition. The app maps the
+ * posted values to its command itself.
+ *
+ * Give a form with one mode the same struct twice. A blank box posts `""`, so
+ * a field that may be left blank must accept it. It keeps no state, so a
+ * component or a `load` can call it with the fields it has just worked out.
+ *
+ * @example
+ * ```ts skip-type-checking
+ * const Place = Schema.Struct({
+ *   name: Schema.String.check(Schema.isMinLength(1)),
+ *   latitude: Schema.String,
+ *   longitude: Schema.String,
+ * });
+ *
+ * export const placeForm = defineForm(
+ *   {
+ *     create: Place,
+ *     update: Schema.Struct({ ...Place.fields, id: Schema.String }),
+ *     submit: { create: () => "Add place", update: () => "Save place" },
+ *   },
+ *   (f) => [
+ *     f.text("name", { label: () => "Name", required: true }),
+ *     f.text("latitude", { label: () => "Latitude", type: "number" }),
+ *     f.text("longitude", { label: () => "Longitude", type: "number" }),
+ *   ],
+ * );
+ * ```
+ */
+export const defineForm = <C extends FormInputStruct, U extends FormInputStruct>(
+  { create, update, submit }: DefineFormOptions<C, U>,
+  build: (f: EntryBuilders<CommandKeys<C, U>>) => readonly EntityFormEntry[],
+): FormDefinition => {
+  const plan = Command.plan(create, update);
+  const blank = (input: FormInputStruct): Readonly<Record<string, string>> =>
+    Record.map(input.fields, () => "");
+
+  return {
+    ...planForm("defineForm", { create, update, plan }, build(builders)),
+    createInput: create,
+    updateInput: update,
+    createDefaults: blank(create),
+    updateDefaults: blank(update),
+    submit,
   };
 };

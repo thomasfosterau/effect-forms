@@ -335,6 +335,41 @@ describe("submission failures", () => {
   });
 });
 
+describe("sent", () => {
+  it("says the store's own submission was accepted, until one that isn't", async () => {
+    const { node, saveButton } = buildMultiButtonForm();
+    const onSent = vi.fn<(outcome: "accepted" | "kept") => void>();
+    let isAccepting = true;
+    const store = createForm(
+      { schema: ActionForm, defaults: { title: "Seed" } },
+      {
+        resetForm: true,
+        onSent,
+        handler: async (data) => {
+          const state = State.make(data, { isValid: isAccepting, isPosted: true });
+          return isAccepting ? Result.success(state) : Result.failure(state, 400);
+        },
+      },
+    );
+    store.enhance(node);
+    store.set((root) => root.key("title"), "Typed");
+    node.requestSubmit(saveButton);
+    await vi.waitFor(() => {
+      expect(store.sent).toEqual(Option.some("accepted"));
+    });
+    expect(store.data).toEqual({ title: "Seed" });
+
+    isAccepting = false;
+    node.requestSubmit(saveButton);
+    await vi.waitFor(() => {
+      expect(store.submissionAttempts).toBe(2);
+      expect(store.submitting).toBe(false);
+    });
+    expect(store.sent).toEqual(Option.none());
+    expect(onSent).toHaveBeenCalledOnce();
+  });
+});
+
 describe("set on the deeply-proxied store data", () => {
   it("does not throw DataCloneError and keeps the value + dirty tracking (regression)", () => {
     // `data` is a deep `$state` proxy; every path-addressed write re-snapshots

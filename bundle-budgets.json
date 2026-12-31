@@ -8,7 +8,7 @@
     "unused": 0
   },
   "@thomasfosterau/effect-forms/Command": {
-    "gzip": 5400,
+    "gzip": 5500,
     "unused": 700
   },
   "@thomasfosterau/effect-forms/Constraints": {
@@ -88,7 +88,7 @@
     "unused": 0
   },
   "@thomasfosterau/effect-forms-svelte": {
-    "gzip": 10700,
+    "gzip": 11000,
     "unused": 600
   },
   "@thomasfosterau/effect-forms-svelte/ClientValidate": {
@@ -100,7 +100,7 @@
     "unused": 200
   },
   "@thomasfosterau/effect-forms-svelte/EntityForm": {
-    "gzip": 1300,
+    "gzip": 1600,
     "unused": 100
   },
   "@thomasfosterau/effect-forms-svelte/FormStore": {
@@ -120,7 +120,7 @@
     "unused": 200
   },
   "@thomasfosterau/effect-forms-svelte/kit": {
-    "gzip": 4200,
+    "gzip": 4600,
     "unused": 800
   },
   "@thomasfosterau/effect-forms-svelte/kit/ActionRedirect": {
@@ -132,7 +132,7 @@
     "unused": 300
   },
   "@thomasfosterau/effect-forms-svelte/kit/Enhance": {
-    "gzip": 500,
+    "gzip": 900,
     "unused": 0
   },
   "@thomasfosterau/effect-forms-svelte/kit/FormAction": {

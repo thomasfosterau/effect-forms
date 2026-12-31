@@ -2,12 +2,14 @@
 /**
  * `enhanceForm` against a stand-in `$app/forms` (see `app-forms.stub.ts`).
  */
+import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { assert, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { createForm } from "../../src/FormStore.svelte.ts";
 import { applyAction, enhanced } from "./app-forms.stub.ts";
-import { enhanceForm } from "../../src/kit/Enhance.ts";
+import { enhanceForm, type EnhanceFormOptions } from "../../src/kit/Enhance.ts";
+import type { ActionFormState } from "../../src/kit/FormStateReaders.ts";
 
 const Named = Schema.Struct({ name: Schema.String });
 
@@ -31,8 +33,8 @@ interface PageForm {
   form: unknown;
 }
 
-const attach = (store: ReturnType<typeof realStore>["store"]) => {
-  const props = enhanceForm(store);
+const attach = (store: ReturnType<typeof realStore>["store"], options: EnhanceFormOptions = {}) => {
+  const props = enhanceForm(store, options);
   const [key] = Object.getOwnPropertySymbols(props);
   assert.isDefined(key, "enhanceForm returns one attachment key");
   const attachment = props[key];
@@ -189,5 +191,149 @@ describe("enhanceForm", () => {
     expect(applied).toHaveBeenCalledOnce();
     expect(document.activeElement).toBe(input);
     node.remove();
+  });
+});
+
+/** Runs the submit callback of a submission that should never reach the network. */
+const submitLocally = async (submit: RecordedSubmit, node: HTMLFormElement) => {
+  const cancel = vi.fn<() => void>();
+  await submit({
+    action: new URL("https://example.test/"),
+    formData: new FormData(node),
+    formElement: node,
+    controller: new AbortController(),
+    submitter: null,
+    cancel,
+  });
+  return cancel;
+};
+
+/** What SvelteKit makes of a failure outside the action: no status but the error's own. */
+const thrown = (status: number): ActionOutcome => ({
+  type: "error",
+  error: { status, message: "Internal Error" },
+});
+
+class StorageFull extends Schema.TaggedError<StorageFull, { readonly brand: unique symbol }>()(
+  "StorageFull",
+  { message: Schema.String },
+) {}
+
+describe("enhanceForm with keep", () => {
+  type Store = (data: FormData) => Promise<Option.Option<ActionFormState>>;
+
+  /** A mounted store whose submissions go to `store`, with one box named `name`. */
+  const keeping = (store: Store, isOffline: boolean) => {
+    const { store: form } = realStore();
+    const kept = vi.fn<Store>(store);
+    const { submit, node } = attach(form, { keep: { when: () => isOffline, store: kept } });
+    const input = document.createElement("input");
+    input.name = "name";
+    node.append(input);
+    /** Type into the box and the store, as a bound input does. */
+    const type = (value: string) => {
+      input.value = value;
+      form.set((root) => root.key("name"), value);
+    };
+    return { form, kept, submit, node, type };
+  };
+
+  const update = vi.fn<(options?: { reset?: boolean }) => Promise<void>>(async () => {});
+  beforeEach(() => update.mockClear());
+
+  it("stores the submission instead of posting it, and says so until the next", async () => {
+    const { form, kept, submit, node, type } = keeping(async () => Option.none(), true);
+    type("Ada");
+    const cancel = await submitLocally(submit, node);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(kept.mock.calls[0]?.[0].get("name")).toBe("Ada");
+    expect(form.submitting).toBe(false);
+    expect(form.sent).toEqual(Option.some("kept"));
+    // Without `resetForm`, what was typed stays.
+    expect(form.data).toEqual({ name: "Ada" });
+    // An earlier submission's `page.form` doesn't stay beside the message.
+    expect(applyAction.mock.calls[0]?.[0]).not.toHaveProperty("data");
+  });
+
+  it("clears the last outcome as the next submission starts", async () => {
+    const seen: Array<[boolean, Option.Option<"accepted" | "kept">]> = [];
+    const { form, submit, node } = keeping(async () => {
+      seen.push([form.submitting, form.sent]);
+      return Option.none();
+    }, true);
+    form.markSent("kept");
+    await submitLocally(submit, node);
+    expect(seen).toEqual([[true, Option.none()]]);
+    expect(form.sent).toEqual(Option.some("kept"));
+  });
+
+  it("shows a refusal's errors beside what is typed, as a server's", async () => {
+    const { form, submit, node, type } = keeping(
+      async () => Option.some({ errors: { name: { _errors: ["Too short"] } } }),
+      true,
+    );
+    type("A");
+    await submitLocally(submit, node);
+    expect(form.sent).toEqual(Option.none());
+    expect(form.data).toEqual({ name: "A" });
+    expect(form.visibleErrorsAt((root) => root.key("name"))).toEqual(["Too short"]);
+  });
+
+  it("stores a request that got no answer", async () => {
+    const { form, kept, submit, node, type } = keeping(async () => Option.none(), false);
+    type("Ada");
+    const after = await submitWith(submit, node);
+    expect(kept).not.toHaveBeenCalled();
+    await finish(after, node, thrown(500), update);
+    expect(kept).toHaveBeenCalledOnce();
+    expect(update).not.toHaveBeenCalled();
+    expect(form.sent).toEqual(Option.some("kept"));
+  });
+
+  it.each<[string, ActionOutcome]>([
+    ["a 500 from the action", { ...thrown(500), status: 500 }],
+    ["a gateway's 502", thrown(502)],
+    ["a request the CSRF check refused", thrown(403)],
+  ])("leaves %s to SvelteKit", async (_, result) => {
+    const { form, kept, submit, node } = keeping(async () => Option.none(), false);
+    await finish(await submitWith(submit, node), node, result, update);
+    expect(kept).not.toHaveBeenCalled();
+    expect(update).toHaveBeenCalledWith({ reset: false });
+    expect(form.submitting).toBe(false);
+    expect(form.sent).toEqual(Option.none());
+  });
+
+  it("shows the error page when storing itself fails, and still rejects", async () => {
+    const { form, submit, node } = keeping(
+      () => Promise.reject(new StorageFull({ message: "full" })),
+      true,
+    );
+    await expect(submitLocally(submit, node)).rejects.toThrow("full");
+    expect(applyAction).toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
+    expect(form.submitting).toBe(false);
+    expect(form.sent).toEqual(Option.none());
+  });
+
+  it("applies resetForm and calls onSent before the page refreshes", async () => {
+    const outcomes: Array<string> = [];
+    const form = createForm(
+      { schema: Named, defaults: { name: "Seed" } },
+      {
+        resetForm: true,
+        onSent: (outcome) => outcomes.push(`${outcome}: ${form.data.name}`),
+      },
+    );
+    const { submit, node } = attach(form);
+    form.set((root) => root.key("name"), "Ada");
+    await finish(
+      await submitWith(submit, node),
+      node,
+      { type: "success", status: 200, location: "/" },
+      async () => {
+        expect(form.data).toEqual({ name: "Seed" });
+      },
+    );
+    expect(outcomes).toEqual(["accepted: Seed"]);
+    expect(form.sent).toEqual(Option.some("accepted"));
   });
 });

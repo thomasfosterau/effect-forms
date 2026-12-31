@@ -406,6 +406,9 @@ export class FilesHandle {
   }
 }
 
+/** How a submission went through: `accepted` by the server, or `kept` on the device to send later. */
+export type SentOutcome = "accepted" | "kept";
+
 /** Options for {@link createForm}. */
 export interface FormOptions<S extends Validate.ServiceFreeSchema, A, Message, R = never> {
   /** The schema to validate against in the browser (defaults to the bound schema). */
@@ -509,6 +512,12 @@ export interface FormOptions<S extends Validate.ServiceFreeSchema, A, Message, R
   readonly onUpdated?: (input: {
     readonly form: { readonly data: A; readonly errors: FormErrors; readonly isValid: boolean };
   }) => void;
+  /**
+   * Called each time a submission has gone through, after {@link resetForm}
+   * applies: once the server accepted it, or once `/kit`'s `enhanceForm` kept
+   * it on the device (see {@link FormStore.sent}).
+   */
+  readonly onSent?: (outcome: SentOutcome) => void;
   /** Called on an unexpected (non-user-fixable) error. */
   readonly onError?: (input: { readonly error: string }) => void;
   /** Called on a redirect result (default: `window.location.assign`). */
@@ -697,6 +706,12 @@ export class FormStore<
   isPosted = $state(false);
   /** Whether the last validation/submit was valid. */
   isValid = $state(false);
+  /**
+   * How the last submission went through, for a message beside the form:
+   * accepted by the server, or kept on the device to send later. `None`
+   * before the first, and from the moment the next one starts.
+   */
+  sent: Option.Option<SentOutcome> = $state.raw(Option.none());
   /** How many times {@link FormStore.enhance}'s submit handler has actually attempted a submission. */
   submissionAttempts = $state(0);
 
@@ -1714,6 +1729,29 @@ export class FormStore<
   }
 
   /**
+   * Apply errors from outside the store to the data as it now stands, as
+   * {@link setServerState} does with the server's copy of it.
+   */
+  setServerErrors(errors: FormErrors): void {
+    this.setServerState(this.#detachedData(), errors);
+  }
+
+  /**
+   * Say that a submission the store didn't make itself has gone through: it
+   * sets {@link sent}, applies `resetForm` and calls `onSent`. `/kit`'s
+   * `enhanceForm` calls this.
+   */
+  markSent(outcome: SentOutcome): void {
+    if (this.#options.resetForm === true) this.reset();
+    this.#announceSent(outcome);
+  }
+
+  #announceSent(outcome: SentOutcome): void {
+    this.sent = Option.some(outcome);
+    this.#options.onSent?.(outcome);
+  }
+
+  /**
    * The caller's submission callbacks as the controller's hooks, each seeing
    * the state projected; `onAnswered` runs once an answer is applied.
    */
@@ -1753,6 +1791,7 @@ export class FormStore<
       await this.next(node);
       return;
     }
+    this.sent = Option.none();
     // `new FormData(node, submitter)` folds the clicked button's name/value in,
     // matching the native no-JS POST; the auto-submit path calls this with no
     // submitter by definition, so it keeps its current (button-less) body.
@@ -1792,6 +1831,7 @@ export class FormStore<
     this.#project();
     await submitted;
     this.#project();
+    if (isAnswered && this.isSubmitSuccessful) this.#announceSent("accepted");
     if (isAnswered) await this.#focusSubmitErrors(node, isAutoSubmit);
   }
 

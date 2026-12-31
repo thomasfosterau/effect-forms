@@ -4,7 +4,12 @@ import * as TriState from "@thomasfosterau/effect-ext/TriState";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type { Component } from "svelte";
-import { defineEntityForm, type EntityFormEntry, type EntityFormInput } from "../src/EntityForm.ts";
+import {
+  defineEntityForm,
+  defineForm,
+  type EntityFormEntry,
+  type EntityFormInput,
+} from "../src/EntityForm.ts";
 
 /** The payload of an adapter whose every field can be read. */
 const payloadOf = Result.getOrElse((error: Command.InvalidFieldPayload) =>
@@ -308,7 +313,7 @@ describe("defineEntityForm", () => {
         entryBuilders.text("note", { label: () => "Note" }),
         entryBuilders.rows("rows", RowsWidget, () => ({})),
       ]),
-    ).toThrow('entry "title" is f.select but its command field is "text"-kind, not enum');
+    ).toThrow('entry "title" is f.select but its field is "text"-kind, not enum');
   });
 
   it("throws at definition time when optionLabels is missing a derived value", () => {
@@ -351,5 +356,103 @@ describe("defineEntityForm", () => {
         ],
       ),
     ).toThrow('entry "kind" is missing optionLabels for: toString');
+  });
+});
+
+describe("select options supplied at render time", () => {
+  it("fit a field of any kind, with nothing to label", () => {
+    const form = defineEntityForm(
+      { create: CreateWithStatus, update: UpdateWithStatus, submit },
+      (entryBuilders) => [
+        entryBuilders.select("title", {
+          label: () => "Title",
+          options: () => [{ value: "a", label: "A" }],
+        }),
+        entryBuilders.select("status", { label: () => "Status", options: () => [] }),
+      ],
+    );
+    expect(form.entries.map((entry) => entry.key)).toEqual(["title", "status"]);
+  });
+});
+
+describe("defineForm", () => {
+  const Coordinate = Schema.String.check(Schema.isPattern(/^(-?\d+(\.\d+)?)?$/));
+  const create = Schema.Struct({
+    id: Schema.String,
+    name: Schema.String.check(Schema.isMaxLength(80)),
+    latitude: Coordinate,
+    longitude: Coordinate,
+    basedOn: Schema.optional(Schema.String),
+  });
+  const update = Schema.Struct({ id: Schema.String, name: Schema.String });
+
+  const place = defineForm({ create, update, submit }, (entryBuilders) => [
+    entryBuilders.hidden("basedOn"),
+    entryBuilders.text("name", { label: () => "Name" }),
+    entryBuilders.text("latitude", {
+      label: () => "Latitude",
+      type: "number",
+      limits: { min: -90, max: 90 },
+    }),
+    entryBuilders.text("longitude", { label: () => "Longitude", type: "number" }),
+  ]);
+
+  it("takes the structs as each mode's input, blank to start with", () => {
+    expect(place.createInput).toBe(create);
+    expect(place.updateInput).toBe(update);
+    expect(place.createDefaults).toEqual({
+      id: "",
+      name: "",
+      latitude: "",
+      longitude: "",
+      basedOn: "",
+    });
+    expect(place.updateDefaults).toEqual({ id: "", name: "" });
+    expect(place.clientId).toBe(true);
+    expect(place.entriesFor("update").map((entry) => entry.key)).toEqual(["name"]);
+  });
+
+  it("keeps a check of the struct as a whole", () => {
+    const Dated = Schema.Struct({ isPublished: Schema.String, publishedAt: Schema.String }).check(
+      Schema.makeFilter(
+        ({ isPublished, publishedAt }) => isPublished !== "true" || publishedAt !== "",
+        {
+          identifier: "PublishedWithDate",
+          title: "Published with a date",
+          description: "A published row has its date",
+        },
+      ),
+    );
+    const dated = defineForm({ create: Dated, update: Dated, submit }, (entryBuilders) => [
+      entryBuilders.text("isPublished", { label: () => "Published" }),
+      entryBuilders.text("publishedAt", { label: () => "Date" }),
+    ]);
+    expect(dated.clientId).toBe(false);
+    const decode = decodeInput(dated.createInput);
+    expect(() => decode({ isPublished: "true", publishedAt: "" })).toThrow("Expected");
+    expect(decode({ isPublished: "false", publishedAt: "" })).toBeDefined();
+  });
+
+  it("lets a number box take a decimal, within the limits its entry gives", () => {
+    expect(place.limitsFor("create")).toMatchObject({
+      name: { maxlength: 80 },
+      latitude: { min: -90, max: 90, step: "any" },
+      longitude: { step: "any" },
+    });
+    expect(place.limitsFor("update")).not.toHaveProperty("latitude");
+  });
+
+  it("checks entries over fields it was given at run time", () => {
+    const sections = { summary: Schema.String, habitat: Schema.String };
+    const input = Schema.Struct<Readonly<Record<string, typeof Schema.String>>>(sections);
+    const define = (keys: ReadonlyArray<string>) =>
+      defineForm({ create: input, update: input, submit }, (entryBuilders) =>
+        keys.map((key) => entryBuilders.textarea(key, { label: () => key })),
+      );
+    expect(define(["summary", "habitat"]).entries).toHaveLength(2);
+    expect(() => define(["summary"])).toThrow(
+      "defineForm: fields not declared by any entry: habitat",
+    );
+    expect(() => define(["summary", "habitat", "range"])).toThrow('"range" is not a field');
   });
 });
