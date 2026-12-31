@@ -18,6 +18,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 import * as SchemaParser from "effect/SchemaParser";
+import * as Struct from "effect/Struct";
 import {
   emptyToCarryForward,
   emptyToClear,
@@ -25,6 +26,7 @@ import {
   trimToCarryForward,
   trimToClear,
 } from "./Coerce.ts";
+import { constraintsFromSchema, type InputConstraint, isLeafConstraint } from "./Constraints.ts";
 import * as TriState from "@thomasfosterau/effect-ext/TriState";
 import type { ServiceFreeSchema } from "./Validate.ts";
 
@@ -442,6 +444,48 @@ export const blankDefaults = (
   ];
   return Record.fromEntries(Array.map(keys, (key) => [key, ""] as const));
 };
+
+/** The native attributes that limit what one text or number input accepts. */
+export interface InputLimits extends Pick<
+  InputConstraint,
+  "minlength" | "maxlength" | "min" | "max" | "step"
+> {}
+
+/**
+ * The {@link InputLimits} one command struct gives its `text` and `number`
+ * fields, by key, read off their checks as {@link
+ * module:effect-forms/Constraints} reads any schema. The Form-Input schema
+ * can't say them, since its fields are bare strings. A field with no such
+ * check has no entry.
+ *
+ * @example
+ * ```ts
+ * import * as Schema from "effect/Schema"
+ * import { Command } from "@thomasfosterau/effect-forms"
+ *
+ * const CreatePlace = Schema.Struct({
+ *   name: Schema.String.check(Schema.isMaxLength(200)),
+ *   latitude: Schema.optional(Schema.Finite.check(Schema.isBetween({ minimum: -90, maximum: 90 }))),
+ *   note: Schema.optional(Schema.String),
+ * })
+ * console.log(Command.inputLimits(CreatePlace))
+ * // { name: { maxlength: 200 }, latitude: { min: -90, max: 90, step: "any" } }
+ * ```
+ */
+export const inputLimits = (struct: StructLike): Readonly<Record<string, InputLimits>> =>
+  Record.filterMap(struct.fields, (field, key) => {
+    const { kind } = classify(key, field);
+    if (kind !== "text" && kind !== "number") return Result.failVoid;
+    const schema = Option.match(optionEncodedSide(field.ast), {
+      onNone: () => field,
+      onSome: (encoded) => Schema.make<ServiceFreeSchema>(encoded),
+    });
+    const { value = {} } = constraintsFromSchema(Schema.Struct({ value: schema }));
+    const limits = isLeafConstraint(value)
+      ? Struct.pick(value, ["minlength", "maxlength", "min", "max", "step"])
+      : {};
+    return isLeafConstraint(limits) ? Result.succeed(limits) : Result.failVoid;
+  });
 
 // ── adapters ──────────────────────────────────────────────────────────
 

@@ -13,6 +13,7 @@ import {
   createAdapter,
   type FieldPlan,
   formInputFields,
+  inputLimits,
   type FormInputField,
   type InvalidFieldPayload,
   InvalidJsonRowsError,
@@ -609,5 +610,45 @@ describe("Command.jsonRowsFromField", () => {
     expect(jsonRowsFromField(raw, "rows")).toEqual(
       Result.fail(new InvalidJsonRowsError({ message })),
     );
+  });
+});
+
+describe("inputLimits", () => {
+  it("reads the text and number checks through optional, nullable, branded and Option fields", () => {
+    const Name = Schema.String.check(Schema.isBetweenLength(2, 80));
+    const Latitude = Schema.Finite.check(Schema.isBetween({ minimum: -90, maximum: 90 }));
+    const latitude = { min: -90, max: 90, step: "any" };
+    expect(
+      inputLimits(
+        Schema.Struct({
+          name: Name,
+          branded: Name.pipe(Schema.brand("Name")),
+          clearable: Schema.optional(Schema.NullOr(Name)),
+          fromNull: Schema.OptionFromNullOr(Name),
+          latitude: Schema.optional(Schema.NullOr(Latitude)),
+          latitudeFromNull: Schema.OptionFromNullOr(Latitude),
+        }),
+      ),
+    ).toEqual({
+      name: { minlength: 2, maxlength: 80 },
+      branded: { minlength: 2, maxlength: 80 },
+      clearable: { minlength: 2, maxlength: 80 },
+      fromNull: { minlength: 2, maxlength: 80 },
+      latitude,
+      latitudeFromNull: latitude,
+    });
+  });
+
+  it("has no entry for an unlimited text field, nor for one whose limits are its items'", () => {
+    expect(
+      inputLimits(
+        Schema.Struct({
+          note: Schema.String,
+          parentId: Uuid,
+          tags: Schema.Array(Schema.String.check(Schema.isMaxLength(20))),
+          status: Schema.Literals(["draft", "published"]),
+        }),
+      ),
+    ).toEqual({});
   });
 });

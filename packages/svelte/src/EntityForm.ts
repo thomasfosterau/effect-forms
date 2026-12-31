@@ -38,8 +38,16 @@ export type MessageThunk = () => string;
 /** Presentation options for a scalar text entry. */
 export interface TextEntryOptions {
   readonly label: MessageThunk;
-  /** Presentation `type` attribute (`url`, `date`). Omitted → text input. */
-  readonly type?: "text" | "url" | "date";
+  /** A line of guidance shown with the field. */
+  readonly hint?: MessageThunk;
+  /**
+   * The input's `type`. Omitted → text input. A `number` input takes its
+   * `min` / `max` / `step` from {@link EntityFormDefinition.limitsFor}. A
+   * `datetime-local` input holds and posts a local time with no offset
+   * (`2026-01-31T09:00`), so seed it with one, and give the field an
+   * `adaptOverrides` entry that turns it into the instant the command takes.
+   */
+  readonly type?: "text" | "url" | "number" | "date" | "datetime-local";
   /** Keyboard hint for numeric text fields; defaults from the field's derived kind. */
   readonly inputmode?: "numeric";
   /** Force required-ness (defaults to the schema-derived constraint). */
@@ -58,6 +66,8 @@ export interface ScalarEntry {
 /** Presentation options for a `<select>` entry over a literal-union (`enum` kind) field. */
 export interface SelectEntryOptions {
   readonly label: MessageThunk;
+  /** A line of guidance shown with the field. */
+  readonly hint?: MessageThunk;
   readonly required?: boolean;
   /**
    * Per-option render-time label thunks, keyed by the field's derived option
@@ -78,6 +88,17 @@ export interface SelectEntry {
   readonly _tag: "select";
   readonly key: string;
   readonly options: SelectEntryOptions;
+}
+
+/**
+ * A command field the user doesn't choose: a parent the route fixes, a
+ * baseline an update is compared with. The renderer posts its seeded value in
+ * a hidden input, and shows its errors with the form-level ones, since it has
+ * no control to show them at.
+ */
+export interface HiddenEntry {
+  readonly _tag: "hidden";
+  readonly key: string;
 }
 
 /** Options for a widget entry (picker / rows list). */
@@ -116,7 +137,7 @@ export type WidgetBridgeKey = "name" | "value" | "onChange" | "errors";
 export type WidgetOwnProps<Props> = Partial<Omit<Props, WidgetBridgeKey>>;
 
 /** One ordered entry in an entity form definition. */
-export type EntityFormEntry = ScalarEntry | WidgetEntry | SelectEntry;
+export type EntityFormEntry = ScalarEntry | WidgetEntry | SelectEntry | HiddenEntry;
 
 /** The per-mode submit labels. */
 export interface SubmitMessages {
@@ -157,6 +178,12 @@ export interface EntityFormDefinition {
   readonly clientId: boolean;
   /** Entries visible in one mode, in declaration order. */
   readonly entriesFor: (mode: "create" | "update") => readonly EntityFormEntry[];
+  /**
+   * The native length and range attributes of one mode's `text` and `number`
+   * fields, by key, from the command struct's own checks (see
+   * {@link Command.inputLimits}).
+   */
+  readonly limitsFor: (mode: "create" | "update") => Readonly<Record<string, Command.InputLimits>>;
   /** The plan field behind an entry key. */
   readonly fieldFor: (key: string) => Command.FieldPlan;
 }
@@ -179,6 +206,11 @@ export interface EntryBuilders<K extends string> {
    * supplies each derived value's render-time label thunk.
    */
   select(key: K, options: SelectEntryOptions): EntityFormEntry;
+  /**
+   * A field with no control, posted as it was seeded (a parent the route
+   * fixes). Seed it through the renderer's initial values.
+   */
+  hidden(key: K): EntityFormEntry;
   /**
    * A bespoke string-valued widget (an FK picker). The renderer supplies
    * `name` / `value` / `onChange` / `errors`; `props()` supplies the rest at
@@ -242,6 +274,7 @@ const builders: EntryBuilders<string> = {
   text: (key, options) => ({ _tag: "scalar", key, multiline: false, options }),
   textarea: (key, options) => ({ _tag: "scalar", key, multiline: true, options }),
   select: (key, options) => ({ _tag: "select", key, options }),
+  hidden: (key) => ({ _tag: "hidden", key }),
   custom: (key, component, props, options = {}) => ({
     _tag: "widget",
     key,
@@ -308,7 +341,10 @@ export const defineEntityForm = <C extends CommandStructLike, U extends CommandS
     HashSet.size(omitted) === 0
       ? struct
       : { fields: Record.filter(struct.fields, (_, key) => !HashSet.has(omitted, key)) };
-  const plan = Command.plan(withoutOmitted(options.create), withoutOmitted(options.update));
+  const create = withoutOmitted(options.create);
+  const update = withoutOmitted(options.update);
+  const plan = Command.plan(create, update);
+  const limits = { create: Command.inputLimits(create), update: Command.inputLimits(update) };
   const entries = build(builders);
 
   const byKey = HashMap.fromIterable(
@@ -362,6 +398,7 @@ export const defineEntityForm = <C extends CommandStructLike, U extends CommandS
     submit: options.submit,
     clientId: plan.clientId,
     entriesFor,
+    limitsFor: (mode) => limits[mode],
     fieldFor: (key: string) =>
       Option.getOrThrowWith(
         HashMap.get(byKey, key),
