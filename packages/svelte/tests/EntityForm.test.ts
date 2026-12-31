@@ -242,6 +242,46 @@ describe("defineEntityForm", () => {
     ).toThrow('entry "rows" is not a field');
   });
 
+  it("reads each mode's limits off the command structs, leaving omitted fields out", () => {
+    const Name = Schema.String.check(Schema.isMaxLength(200));
+    const placeForm = defineEntityForm(
+      {
+        create: Schema.Struct({ name: Name, blogId: Uuid, code: Name }),
+        update: Schema.Struct({ id: Uuid, name: Schema.optional(Schema.NullOr(Name)), code: Name }),
+        submit,
+        omit: ["code"],
+      },
+      (entryBuilders) => [
+        entryBuilders.text("name", { label: () => "Name" }),
+        entryBuilders.hidden("blogId"),
+      ],
+    );
+    expect(placeForm.limitsFor("create")).toEqual({ name: { maxlength: 200 } });
+    expect(placeForm.limitsFor("update")).toEqual({ name: { maxlength: 200 } });
+  });
+
+  it("counts a hidden entry as declaring its field, in the modes that have it", () => {
+    const postForm = defineEntityForm(
+      {
+        create: Schema.Struct({ title: Schema.String, blogId: Uuid }),
+        update: Schema.Struct({ id: Uuid, title: Schema.optional(Schema.String) }),
+        submit,
+      },
+      (entryBuilders) => [
+        entryBuilders.hidden("blogId"),
+        entryBuilders.text("title", { label: () => "Title" }),
+      ],
+    );
+    const keysFor = (mode: "create" | "update") =>
+      postForm.entriesFor(mode).map((entry) => entry.key);
+    expect(keysFor("create")).toEqual(["blogId", "title"]);
+    expect(keysFor("update")).toEqual(["title"]);
+    expect(payloadOf(postForm.adaptCreate({ title: "T", blogId: "b" }))).toEqual({
+      title: "T",
+      blogId: "b",
+    });
+  });
+
   // ── f.select over the enum kind ──────────────────────────────
 
   it("declares a select entry without deriving option values on the entry itself", () => {
