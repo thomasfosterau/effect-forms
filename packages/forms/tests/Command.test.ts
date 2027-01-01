@@ -105,6 +105,10 @@ const byKey = {
 };
 const isoString = (date: Date) => date.toISOString();
 
+/** A field that may be left blank. */
+const orBlank = <S extends Schema.Top>(schema: S) =>
+  Schema.optional(Schema.Union([Schema.Literal(""), schema]));
+
 describe("Command.plan", () => {
   it("detects the client-generated create id", () => {
     expect(thing.clientId).toBe(true);
@@ -160,6 +164,22 @@ describe("Command.plan", () => {
     const Handle = Schema.TemplateLiteral(["@", Schema.String]);
     const create = Schema.Struct({ digits: Digits, handle: Schema.optional(Handle) });
     expect(plan(create, create).fields.map((field) => field.kind)).toEqual(["text", "text"]);
+  });
+
+  it("classifies a blank or something narrower as text, but not a union with a number", () => {
+    const Rule = Schema.String.check(Schema.isPattern(/^FREQ=/));
+    const create = Schema.Struct({
+      rule: orBlank(Rule),
+      kind: orBlank(Schema.Literals(["water", "prune"])),
+      either: Schema.NullOr(Schema.Union([Rule, Schema.TemplateLiteral(["@", Schema.String])])),
+    });
+    expect(plan(create, create).fields.map((field) => field.kind)).toEqual([
+      "text",
+      "text",
+      "text",
+    ]);
+    const mixed = Schema.Struct({ mixed: orBlank(Schema.Literals(["a", 1])) });
+    expect(() => plan(mixed, mixed)).toThrow('field "mixed" matches no known kind');
   });
 
   it("still throws at plan time on a Schema.declare'd field (uploads, images)", () => {

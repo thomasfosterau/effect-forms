@@ -262,12 +262,20 @@ function isStructured(ast: SchemaAST.AST): boolean {
 }
 
 /**
- * Whether a field's wire value is always a string, however narrow its checks
- * are: a pattern or a template literal that refuses the `text` probe.
+ * Whether a field's wire value is always a string, however narrow it is: a
+ * pattern or a template literal that refuses the `text` probe, or a union of
+ * strings, such as a blank or one of an enum's values.
  */
 function isStringEncoded(ast: SchemaAST.AST): boolean {
-  const encoded = unwrapWrapperUnion(SchemaAST.toEncoded(ast));
-  return SchemaAST.isString(encoded) || SchemaAST.isTemplateLiteral(encoded);
+  const isStringAst = (encoded: SchemaAST.AST): boolean => {
+    const inner = unwrapWrapperUnion(encoded);
+    if (SchemaAST.isUnion(inner)) {
+      return Array.isReadonlyArrayNonEmpty(inner.types) && inner.types.every(isStringAst);
+    }
+    if (SchemaAST.isLiteral(inner)) return Predicate.isString(inner.literal);
+    return SchemaAST.isString(inner) || SchemaAST.isTemplateLiteral(inner);
+  };
+  return isStringAst(SchemaAST.toEncoded(ast));
 }
 
 /** The `representation` id `Schema.Option`'s declaration carries (4.0.0 onward). */
@@ -334,7 +342,7 @@ const probeKind = (schema: ServiceFreeSchema): Option.Option<FieldKind> => {
  * schema never decodes any of `probeKind`'s scalar probes, so there is no
  * real ordering hazard, but putting the broadest, AST-only check last keeps
  * every more specific kind first in line. A string that refused every probe
- * (its pattern is too narrow for them) is `text`. A field that matches nothing
+ * (its pattern is too narrow for them), or a union of such strings, is `text`. A field that matches nothing
  * (`Schema.declare`d — `UploadedDocument`, `Image`) throws at module load so
  * the gap surfaces when the plan is declared, not on a live submission.
  */
