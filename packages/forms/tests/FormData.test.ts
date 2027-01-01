@@ -14,6 +14,8 @@ import {
   toEntries,
 } from "../src/FormData.ts";
 
+const deepName = (depth: number): string => Array.makeBy(depth, () => "a").join(".");
+
 const sparse = <A>(length: number, entries: ReadonlyArray<readonly [number, A]>): Array<A> => {
   const values: Array<A> = [];
   values.length = length;
@@ -45,6 +47,7 @@ describe("parseFieldPath", () => {
   it("parses quoted literal keys without splitting their contents", () => {
     expect(parseFieldPath('settings["v1.2"]["tags[x]"]')).toEqual(["settings", "v1.2", "tags[x]"]);
     expect(parseFieldPath('[""]["a\\"b"]["c\\\\d"]')).toEqual(["", 'a"b', "c\\d"]);
+    expect(parseFieldPath('😀["v1.2"]')).toEqual(["😀", "v1.2"]);
   });
 });
 
@@ -298,6 +301,27 @@ describe("formDataToObject on hostile field names", () => {
 
   it("treats an inherited name as a fresh bare key, not a repeat", () => {
     expect(formDataToObject(new URLSearchParams([["valueOf", "x"]]))).toEqual({ valueOf: "x" });
+  });
+
+  // Quadratic splitting takes minutes on these, so the test times out.
+  it.each([
+    ["dots", "a.".repeat(100_000)],
+    ["brackets", "[]".repeat(100_000)],
+    ["unclosed quoted keys", '["'.repeat(100_000)],
+    ["quoted keys", '["a"]'.repeat(40_000)],
+  ])("drops a long name of %s without delay", (_, name) => {
+    const out = formDataToObject(
+      new URLSearchParams([
+        [name, "x"],
+        ["kept", "1"],
+      ]),
+    );
+    expect(out).toEqual({ kept: "1" });
+  });
+
+  it("drops a name nested deeper than 128", () => {
+    expect(formDataToObject([[deepName(128), "x"]])).toHaveProperty(deepName(128), "x");
+    expect(formDataToObject([[deepName(129), "x"]])).toEqual({});
   });
 
   it("drops an entry whose array index is out of range, and never builds a sparse array", () => {

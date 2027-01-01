@@ -56,13 +56,17 @@ interface FieldToken {
   readonly quoted: boolean;
 }
 
-/** Pending unquoted path tokens, dropped when empty. */
-const nonEmptyTokens = (buffer: string): Array<FieldToken> =>
-  buffer === "" ? [] : [{ value: buffer, quoted: false }];
-
 /** Encode and decode the JSON strings used by quoted bracket keys. */
 const encodeJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 const decodeJsonString = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String));
+
+/** The index of the quote that closes the JSON string opened before `start`, or -1. */
+const closingQuote = (name: string, start: number): number => {
+  let index = start;
+  // oxlint-disable-next-line effect/imperative-loops -- it stops at the quote
+  while (index < name.length && name[index] !== '"') index += name[index] === "\\" ? 2 : 1;
+  return index < name.length ? index : -1;
+};
 
 /** Read a JSON-string bracket key and the index of its closing bracket. */
 function readQuotedKey(
@@ -70,75 +74,49 @@ function readQuotedKey(
   start: number,
 ): Option.Option<{ readonly value: string; readonly end: number }> {
   if (name[start + 1] !== '"') return Option.none();
-  const scanned = Array.reduce(
-    Array.fromIterable(name.slice(start + 2)),
-    { escaped: false, done: false, end: -1 },
-    (state, char, offset) => {
-      if (state.done) return state;
-      const index = start + 2 + offset;
-      if (state.escaped) return { ...state, escaped: false };
-      if (char === "\\") return { ...state, escaped: true };
-      if (char !== '"') return state;
-      return name[index + 1] === "]"
-        ? { ...state, done: true, end: index + 1 }
-        : { ...state, done: true };
-    },
-  );
-  return scanned.end < 0
+  const end = closingQuote(name, start + 2) + 1;
+  return end === 0 || name[end] !== "]"
     ? Option.none()
-    : Option.map(decodeJsonString(name.slice(start + 1, scanned.end)), (value) => ({
-        value,
-        end: scanned.end,
-      }));
+    : Option.map(decodeJsonString(name.slice(start + 1, end)), (value) => ({ value, end }));
 }
 
-/** Split a field name without discarding literal-key metadata. */
+/**
+ * Split a field name without discarding literal-key metadata. Anyone can post
+ * a name, so this takes time in proportion to its length: it appends to one
+ * list of tokens, and no quoted key is scanned past the next `["`.
+ */
 function fieldTokens(name: string): Array<FieldToken> {
-  const scanned = Array.reduce(
-    Array.fromIterable(name),
-    { tokens: Array.empty<FieldToken>(), buffer: "", inBracket: false, resumeAt: 0 },
-    (state, char, index) => {
-      if (index < state.resumeAt) return state;
-      if (char === "[") {
-        const quoted = readQuotedKey(name, index);
-        if (Option.isSome(quoted)) {
-          return {
-            tokens: [
-              ...state.tokens,
-              ...nonEmptyTokens(state.buffer),
-              { value: quoted.value.value, quoted: true },
-            ],
-            buffer: "",
-            inBracket: false,
-            resumeAt: quoted.value.end + 1,
-          };
-        }
-        return {
-          ...state,
-          tokens: [...state.tokens, ...nonEmptyTokens(state.buffer)],
-          buffer: "",
-          inBracket: true,
-        };
+  const tokens: Array<FieldToken> = [];
+  let start = 0;
+  let inBracket = false;
+  const endToken = (index: number, keepEmpty: boolean): void => {
+    if (keepEmpty || index > start) {
+      tokens.push({ value: name.slice(start, index), quoted: false });
+    }
+    start = index + 1;
+  };
+  let index = 0;
+  // oxlint-disable-next-line effect/imperative-loops -- a quoted key moves it on by more than one
+  while (index < name.length) {
+    const char = name[index];
+    if (char === "[") {
+      endToken(index, false);
+      const quoted = readQuotedKey(name, index);
+      inBracket = Option.isNone(quoted);
+      if (Option.isSome(quoted)) {
+        tokens.push({ value: quoted.value.value, quoted: true });
+        index = quoted.value.end;
+        start = index + 1;
       }
-      if (char === "]") {
-        return {
-          ...state,
-          tokens: [...state.tokens, { value: state.buffer, quoted: false }],
-          buffer: "",
-          inBracket: false,
-        };
-      }
-      if (char === "." && !state.inBracket) {
-        return {
-          ...state,
-          tokens: [...state.tokens, ...nonEmptyTokens(state.buffer)],
-          buffer: "",
-        };
-      }
-      return { ...state, buffer: state.buffer + char };
-    },
-  );
-  const tokens = [...scanned.tokens, ...nonEmptyTokens(scanned.buffer)];
+    } else if (char === "]") {
+      endToken(index, true);
+      inBracket = false;
+    } else if (char === "." && !inBracket) {
+      endToken(index, false);
+    }
+    index += 1;
+  }
+  endToken(name.length, false);
   if (tokens.length <= 1) return tokens;
   const first = Array.getUnsafe(tokens, 0);
   return first.value === "" && !first.quoted ? tokens.slice(1) : tokens;
@@ -166,11 +144,19 @@ const isIndexToken = (token: string): boolean => /^\d+$/.test(token);
  */
 export const maxArrayIndex = 1000;
 
+/**
+ * The deepest path the parser builds containers for; a deeper one is dropped.
+ * Everything that reads the result recurses into it, so a name of a few
+ * thousand dots would overflow the stack.
+ */
+const maxPathDepth = 128;
+
 /** Path tokens that would reach an object's prototype chain. */
 const unsafeTokens: ReadonlyArray<string> = ["__proto__", "constructor", "prototype"];
 
-/** Whether a path may be assigned: no prototype-reaching token. */
+/** Whether a path may be assigned: not too deep, and no prototype-reaching token. */
 const isSafePath = (tokens: ReadonlyArray<FieldToken>): boolean =>
+  tokens.length <= maxPathDepth &&
   !Array.some(tokens, (token) => Array.contains(unsafeTokens, token.value));
 
 /** A posted value, or the values of a name posted more than once. */
@@ -373,7 +359,8 @@ function entriesOf(source: FormBodySource): Iterable<FormBodyEntry> {
  * produced, when explicit indices and gaps are preserved. If `schema`'s
  * encoded side expects an object there (a `Schema.Record` keyed by numeric
  * ids), the indexes stay keys. A node mixing indexes and names stays an
- * object, so nothing posted is dropped. The result is ready to hand to
+ * object, so nothing posted is dropped. A name nested more than 128 deep is
+ * dropped. The result is ready to hand to
  * `Schema.decodeUnknown` with a schema whose leaves coerce the string inputs.
  *
  * @example
