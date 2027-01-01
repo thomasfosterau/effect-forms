@@ -1,5 +1,11 @@
 # @thomasfosterau/effect-forms
 
+## 0.13.2
+
+### Patch Changes
+
+- 4437fcd: `Command.plan`, and so `defineForm`, classifies a union of strings as `text`, such as `Schema.Union([Schema.Literal(""), CareKind])` for a field that may be blank. It threw before.
+
 ## 0.13.1
 
 ### Patch Changes
