@@ -1,5 +1,12 @@
 # @thomasfosterau/effect-forms-svelte
 
+## 0.13.1
+
+### Patch Changes
+
+- Updated dependencies [dd55a3e]
+  - @thomasfosterau/effect-forms@0.13.1
+
 ## 0.13.0
 
 ### Minor Changes
